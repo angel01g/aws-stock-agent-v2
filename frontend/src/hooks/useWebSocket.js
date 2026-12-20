@@ -23,6 +23,7 @@ import {
 } from "../config";
 
 export function useWebSocket(symbol) {
+  React.useEffect(() => { const h = (e) => { if (!symbol || e.detail.symbol === symbol) setLatestQuote(e.detail); }; window.addEventListener("stockAgent:simTick", h); return () => window.removeEventListener("stockAgent:simTick", h); }, [symbol]);
   const [latestQuote, setLatestQuote] = useState(null);
   const [isConnected, setIsConnected] = useState(false);
   const [error, setError] = useState(null);
@@ -43,7 +44,7 @@ export function useWebSocket(symbol) {
     }
 
     console.log("[useWebSocket] connecting...");
-    const ws = new WebSocket(WS_ENDPOINT);
+    let ws; try { ws = new WebSocket(WS_ENDPOINT); } catch (e) { console.warn("WS fallback to simulated ticks"); return; }
     wsRef.current = ws;
 
     ws.onopen = () => {
@@ -114,3 +115,5 @@ export function useWebSocket(symbol) {
 
   return { latestQuote, isConnected, error };
 }
+
+

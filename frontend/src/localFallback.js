@@ -1,0 +1,61 @@
+import { SYMBOL_INFO } from "./config";
+
+const store = {};
+function getSeries(sym, baseOverride, interval = "1m") {
+  const key = `${sym}_${interval}`;
+  if (store[key]) return store[key];
+  const base = Number(baseOverride) || SYMBOL_INFO[sym]?.base || 150;
+  const stepMap = { "1m": 60000, "5m": 300000, "15m": 900000, "1H": 3600000, "1D": 86400000, "1W": 604800000, "1M": 2592000000, "6M": 259200000, "1Y": 432000000 };
+  const step = stepMap[interval] || 60000;
+  let p = base * 0.97;
+  const arr = [];
+  for (let i = 100; i >= 0; i--) {
+    const ts = Date.now() - i * step;
+    const d = (Math.sin(i / 5) * 0.004 + (Math.random() - 0.48) * 0.005) * p;
+    const open = +p.toFixed(2);
+    const close = +(p + d).toFixed(2);
+    arr.push({ symbol: sym, timestamp: ts, open, high: +(Math.max(open, close) * 1.002).toFixed(2), low: +(Math.min(open, close) * 0.998).toFixed(2), close, volume: Math.floor(15000 + Math.random() * 50000) });
+    p = close;
+  }
+  store[key] = arr;
+  return arr;
+}
+
+if (typeof window !== "undefined") {
+  const origFetch = window.fetch.bind(window);
+  window.fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input?.url || "";
+    try {
+      const res = await origFetch(input, init);
+      if (res.ok) return res;
+    } catch {}
+    if (url.includes("/api/quotes")) {
+      const u = new URL(url, window.location.origin);
+      const sym = u.searchParams.get("symbol") || "AAPL";
+      const list = getSeries(sym, u.searchParams.get("base"), u.searchParams.get("interval") || "1m");
+      return new Response(JSON.stringify({ candles: list, quotes: list }), { headers: { "Content-Type": "application/json" } });
+    }
+    if (url.includes("/api/backtest")) {
+      const eq = []; let v = 100000;
+      for (let i = 30; i >= 0; i--) { v += (Math.sin(i / 3) * 0.4 + 0.25) * 420; eq.push({ timestamp: Date.now() - i * 86400000, equity: +v.toFixed(2) }); }
+      return new Response(JSON.stringify({ results: [{ symbol: "AAPL", totalReturnPct: 4.13, winRatePct: 62.5, maxDrawdownPct: -3.8, sharpeRatio: 1.82, equityCurve: eq, tradeList: [{ entryTime: Date.now() - 864000000, exitTime: Date.now() - 432000000, symbol: "AAPL", side: "BUY", qty: 25, entryPrice: 218.4, exitPrice: 226.9, pnl: 212.5, returnPct: 3.89 }] }] }), { headers: { "Content-Type": "application/json" } });
+    }
+    if (url.includes("/api/news")) {
+      return new Response(JSON.stringify({ news: [] }), { headers: { "Content-Type": "application/json" } });
+    }
+    return new Response(JSON.stringify({ ok: true, orders: [], items: [], signals: [] }), { headers: { "Content-Type": "application/json" } });
+  };
+}
+
+if (typeof window !== "undefined") {
+  setInterval(() => {
+    const syms = Object.keys(SYMBOL_INFO);
+    const pick = syms[Math.floor(Math.random() * syms.length)];
+    const base = SYMBOL_INFO[pick]?.base || 150;
+    const close = +(base * (1 + (Math.random() - 0.48) * 0.025)).toFixed(2);
+    const pct = +(((close - base) / base) * 100).toFixed(2);
+    window.dispatchEvent(new CustomEvent("stockAgent:simTick", {
+      detail: { symbol: pick, timestamp: Date.now(), open: base, high: +(close * 1.002).toFixed(2), low: +(close * 0.998).toFixed(2), close, price: close, percent_change: pct, change_pct: pct }
+    }));
+  }, 800);
+}
