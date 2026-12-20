@@ -28,41 +28,76 @@ export default function LiveTicker({ activeSymbol, onSelectSymbol }) {
     return () => window.removeEventListener("stockAgent:simTick", h);
   }, []);
 
+  const items = [...SYMBOLS, ...SYMBOLS];
+
   return (
-    <div style={{ background: "#0f172a", borderBottom: "1px solid #1e293b", padding: "6px 12px", display: "flex", gap: "16px", overflowX: "auto", alignItems: "center", minHeight: "34px" }}>
-      {SYMBOLS.map((sym) => {
-        const info = SYMBOL_INFO[sym] || {};
-        const sign = CURRENCY_META[info.currency]?.symbol || "$";
-        const row = ticks[sym] || { price: info.base || 100, pct: 0 };
-        const isPos = row.pct >= 0;
-        const isSel = activeSymbol === sym;
-        return (
-          <button
-            key={sym}
-            type="button"
-            onClick={() => onSelectSymbol && onSelectSymbol(sym)}
-            style={{
-              flexShrink: 0,
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "6px",
-              padding: "2px 8px",
-              borderRadius: "4px",
-              background: isSel ? "#1e3a8a" : "transparent",
-              color: "#ffffff",
-              fontSize: "12px",
-              cursor: "pointer",
-              border: "none"
-            }}
-          >
-            <strong style={{ color: "#ffffff" }}>{sym}</strong>
-            <span style={{ color: "#cbd5e1", fontFamily: "monospace" }}>{sign}{Number(row.price).toFixed(2)}</span>
-            <span style={{ color: isPos ? "#34d399" : "#f87171", fontWeight: 700, fontSize: "11px" }}>
-              {isPos ? `+${row.pct.toFixed(2)}%` : `${row.pct.toFixed(2)}%`}
-            </span>
-          </button>
-        );
-      })}
+    <div
+      style={{
+        position: "fixed",
+        top: "32px",
+        left: 0,
+        right: 0,
+        height: "40px",
+        zIndex: 40,
+        background: "#0b1220",
+        borderBottom: "1px solid #1e293b",
+        overflow: "hidden",
+        display: "flex",
+        alignItems: "center"
+      }}
+    >
+      <style>{`
+        @keyframes saTickerMarquee {
+          0% { transform: translateX(0%); }
+          100% { transform: translateX(-50%); }
+        }
+        .sa-ticker-track {
+          display: flex;
+          align-items: center;
+          gap: 24px;
+          width: max-content;
+          animation: saTickerMarquee 45s linear infinite;
+        }
+        .sa-ticker-track:hover {
+          animation-play-state: paused;
+        }
+      `}</style>
+      <div className="sa-ticker-track" style={{ paddingLeft: "16px" }}>
+        {items.map((sym, idx) => {
+          const info = SYMBOL_INFO[sym] || {};
+          const sign = CURRENCY_META[info.currency]?.symbol || "$";
+          const row = ticks[sym] || { price: info.base || 100, pct: 0 };
+          const isPos = row.pct >= 0;
+          return (
+            <button
+              key={`${sym}-${idx}`}
+              type="button"
+              onClick={() => {
+                if (onSelectSymbol) onSelectSymbol(sym);
+                window.dispatchEvent(new CustomEvent("stockAgent:selectSymbol", { detail: sym }));
+              }}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "6px",
+                background: "transparent",
+                border: "none",
+                cursor: "pointer",
+                fontSize: "12px",
+                whiteSpace: "nowrap"
+              }}
+            >
+              <strong style={{ color: "#ffffff" }}>{sym}</strong>
+              <span style={{ color: "#cbd5e1", fontFamily: "monospace" }}>
+                {sign}{Number(row.price).toFixed(2)}
+              </span>
+              <span style={{ color: isPos ? "#34d399" : "#f87171", fontWeight: 700, fontSize: "11px" }}>
+                {isPos ? `+${row.pct.toFixed(2)}%` : `${row.pct.toFixed(2)}%`}
+              </span>
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }
