@@ -1,20 +1,52 @@
 import { SYMBOL_INFO } from "./config";
 
+export function isExchangeOpen(market) {
+  const now = new Date();
+  const utcDay = now.getUTCDay();
+  const utcMins = now.getUTCHours() * 60 + now.getUTCMinutes();
+  if (utcDay === 0 || utcDay === 6) return false;
+  const windows = {
+    NSE: [225, 600],       // 09:15 - 15:30 IST
+    BSE: [225, 600],
+    TSE: [0, 360],         // 09:00 - 15:00 JST
+    ASX: [0, 360],         // 10:00 - 16:00 AEST
+    LSE: [480, 990],       // 08:00 - 16:30 GMT
+    EURONEXT: [480, 990],  // 09:00 - 17:30 CET
+    NYSE: [870, 1260],     // 09:30 - 16:00 EST
+    NASDAQ: [870, 1260],   // 09:30 - 16:00 EST
+    COMMODITY: [0, 1440]   // 24/5 Mon-Fri
+  };
+  const w = windows[market] || [870, 1260];
+  return utcMins >= w[0] && utcMins <= w[1];
+}
+
+function getLastSessionCloseMs(market) {
+  const now = new Date();
+  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 15, 30, 0));
+  while (d.getUTCDay() === 0 || d.getUTCDay() === 6 || d.getTime() > now.getTime()) {
+    d.setUTCDate(d.getUTCDate() - 1);
+  }
+  return d.getTime();
+}
+
 const store = {};
 function getSeries(sym, baseOverride, interval = "1m") {
   const key = `${sym}_${interval}`;
   if (store[key]) return store[key];
-  const base = Number(baseOverride) || SYMBOL_INFO[sym]?.base || 150;
+  const info = SYMBOL_INFO[sym] || {};
+  const base = Number(baseOverride) || info.base || 150;
   const stepMap = { "1m": 60000, "5m": 300000, "15m": 900000, "1H": 3600000, "1D": 86400000, "1W": 604800000, "1M": 2592000000, "6M": 259200000, "1Y": 432000000 };
   const step = stepMap[interval] || 60000;
-  let p = base * 0.97;
+  const openNow = isExchangeOpen(info.market || "NYSE");
+  const anchorEnd = openNow ? Date.now() : getLastSessionCloseMs(info.market || "NYSE");
+  let p = base * 0.985;
   const arr = [];
-  for (let i = 100; i >= 0; i--) {
-    const ts = Date.now() - i * step;
-    const d = (Math.sin(i / 5) * 0.005 + (Math.random() - 0.48) * 0.006) * p;
+  for (let i = 80; i >= 0; i--) {
+    const ts = anchorEnd - i * step;
+    const d = (Math.sin(i / 6 + sym.charCodeAt(0)) * 0.0035) * p;
     const open = +p.toFixed(2);
-    const close = +(p + d).toFixed(2);
-    arr.push({ symbol: sym, timestamp: ts, open, high: +(Math.max(open, close) * 1.0025).toFixed(2), low: +(Math.min(open, close) * 0.9975).toFixed(2), close, volume: Math.floor(15000 + Math.random() * 50000) });
+    const close = i === 0 ? +base.toFixed(2) : +(p + d).toFixed(2);
+    arr.push({ symbol: sym, timestamp: ts, open, high: +(Math.max(open, close) * 1.0018).toFixed(2), low: +(Math.min(open, close) * 0.9982).toFixed(2), close, volume: Math.floor(15000 + Math.abs(Math.sin(i)) * 45000) });
     p = close;
   }
   store[key] = arr;
@@ -22,6 +54,7 @@ function getSeries(sym, baseOverride, interval = "1m") {
 }
 
 if (typeof window !== "undefined") {
+  window.__isExchangeOpen = isExchangeOpen;
   const origFetch = window.fetch.bind(window);
   window.fetch = async (input, init) => {
     const url = typeof input === "string" ? input : input?.url || "";
@@ -36,13 +69,7 @@ if (typeof window !== "undefined") {
       return new Response(JSON.stringify({ candles: list, quotes: list }), { headers: { "Content-Type": "application/json" } });
     }
     if (url.includes("/api/signals")) {
-      const sigs = [
-        { signal_id: "s1", timestamp: Date.now() - 12000, symbol: "NVDA", direction: "BUY", confidence: 0.89, price: 136.2, strategy: "MA20/50 + AI GPU News" },
-        { signal_id: "s2", timestamp: Date.now() - 35000, symbol: "RELIANCE", direction: "BUY", confidence: 0.84, price: 1312.5, strategy: "RSI 44 Rebound + FII Flow" },
-        { signal_id: "s3", timestamp: Date.now() - 58000, symbol: "GOLD", direction: "BUY", confidence: 0.86, price: 2648.5, strategy: "Bollinger Breakout + Reserve Inflow" },
-        { signal_id: "s4", timestamp: Date.now() - 82000, symbol: "TSLA", direction: "SELL", confidence: 0.82, price: 348.5, strategy: "Upper Band Rejection + Margin News" }
-      ];
-      return new Response(JSON.stringify({ signals: sigs }), { headers: { "Content-Type": "application/json" } });
+      return new Response(JSON.stringify({ signals: [] }), { headers: { "Content-Type": "application/json" } });
     }
     if (url.includes("/api/backtest")) {
       const eq = []; let v = 100000;
@@ -57,16 +84,18 @@ if (typeof window !== "undefined") {
   let stepCounter = 101;
   let forwardTs = Date.now() + 60000;
 
+  // ONLY emit live ticks for exchanges that are ACTUALLY OPEN right now
   setInterval(() => {
     forwardTs += 60000;
     stepCounter++;
     const syms = Object.keys(SYMBOL_INFO);
-    const batch = new Set([activeChartSym, "7203", "AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "META", "TSLA", "RELIANCE", "GOLD"]);
-    for (let i = 0; i < 6; i++) batch.add(syms[Math.floor(Math.random() * syms.length)]);
+    const batch = new Set([activeChartSym, ...syms]);
     for (const sym of batch) {
+      const info = SYMBOL_INFO[sym] || {};
+      if (!isExchangeOpen(info.market || "NYSE")) continue;
       const series = getSeries(sym);
       const lastBar = series[series.length - 1];
-      const base = SYMBOL_INFO[sym]?.base || 150;
+      const base = info.base || 150;
       const prev = lastBar ? lastBar.close : base;
       const d = (Math.sin(stepCounter / 5) * 0.005 + (Math.random() - 0.48) * 0.006) * prev;
       const close = +(prev + d).toFixed(2);

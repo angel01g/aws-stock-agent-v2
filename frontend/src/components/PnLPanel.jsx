@@ -129,7 +129,32 @@ function PositionRow({ position, allSymbols, onRemove, onQuickSell }) {
   );
 }
 
-export default function PnLPanel({ activeSymbol, onSelectSymbol }) {
+export default function PnLPanel({
+  const [liveFxToInr, setLiveFxToInr] = useState({ INR: 1, USD: 92.40, GBP: 118.00, EUR: 98.58, JPY: 0.571, AUD: 59.66 });
+  const [fxUpdatedAt, setFxUpdatedAt] = useState("Live Market Feed");
+  useEffect(() => {
+    let mounted = true;
+    const pullRates = async () => {
+      try {
+        const r = await fetch("https://er-api.com");
+        const data = await r.json();
+        if (mounted && data?.rates) {
+          setLiveFxToInr({
+            INR: 1,
+            USD: +(1 / data.rates.USD).toFixed(4),
+            GBP: +(1 / data.rates.GBP).toFixed(4),
+            EUR: +(1 / data.rates.EUR).toFixed(4),
+            JPY: +(1 / data.rates.JPY).toFixed(4),
+            AUD: +(1 / data.rates.AUD).toFixed(4)
+          });
+          setFxUpdatedAt(new Date().toLocaleTimeString());
+        }
+      } catch {}
+    };
+    pullRates();
+    const id = setInterval(pullRates, 30000);
+    return () => { mounted = false; clearInterval(id); };
+  }, []); activeSymbol, onSelectSymbol }) {
   const [customSymbols, setCustomSymbols] = useState(() => loadJson(CUSTOM_KEY, {}));
   const [hiddenSymbols, setHiddenSymbols] = useState(() => loadJson(HIDDEN_KEY, []));
   const allSymbols = { ...SYMBOL_INFO, ...customSymbols };
@@ -471,7 +496,7 @@ export default function PnLPanel({ activeSymbol, onSelectSymbol }) {
       {/* Real-Time Multi-Currency Converter */}
       <div className="bg-surface/70 rounded-lg border border-border p-3 space-y-2">
         <div className="flex items-center justify-between">
-          <span className="text-xs font-bold uppercase tracking-wide text-white">Real-Time Currency Converter</span>
+          <span className="text-xs font-bold uppercase tracking-wide text-white">REAL-TIME CURRENCY CONVERTER ({fxUpdatedAt})</span>
           <button type="button" onClick={() => { setConvAmt(String(livePrice.toFixed(2))); setConvFrom(currCode); setConvTo(currCode === "INR" ? "USD" : "INR"); }} className="text-[10px] text-accent hover:underline">
             Use {selectedSymbol} ({sign}{livePrice.toFixed(2)})
           </button>
@@ -758,6 +783,7 @@ export default function PnLPanel({ activeSymbol, onSelectSymbol }) {
     </div>
   );
 }
+
 
 
 

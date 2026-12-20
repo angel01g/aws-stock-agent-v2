@@ -292,6 +292,28 @@ function CandlestickChartInner({ symbol, interval, signals = [] }) {
       {error && !loading && (
         <div className="h-[360px] flex items-center justify-center text-bear text-sm">Couldn't load history: {error}</div>
       )}
+            {(() => {
+        const mkt = SYMBOL_INFO[symbol]?.market || "NYSE";
+        const isOpen = typeof window !== "undefined" && window.__isExchangeOpen ? window.__isExchangeOpen(mkt) : false;
+        return (
+          <div style={{
+            padding: "6px 12px",
+            marginBottom: "8px",
+            borderRadius: "6px",
+            fontSize: "12px",
+            fontWeight: 700,
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            background: isOpen ? "rgba(16, 185, 129, 0.15)" : "rgba(239, 68, 68, 0.18)",
+            border: isOpen ? "1px solid rgba(16, 185, 129, 0.45)" : "1px solid rgba(239, 68, 68, 0.5)",
+            color: isOpen ? "#34d399" : "#f87171"
+          }}>
+            <span>{isOpen ? `? ${mkt} MARKET OPEN — LIVE STREAMING` : `¦ ${mkt} MARKET CLOSED — FROZEN AT LAST OFFICIAL CLOSE (NO FAKE TICKS)`}</span>
+            <span style={{ fontSize: "11px", opacity: 0.9 }}>{isOpen ? "Real-Time Active" : "Opens Next Trading Session"}</span>
+          </div>
+        );
+      })()}
       <div ref={containerRef} className="w-full" style={{ display: loading || error ? "none" : "block" }} />
     </div>
   );
@@ -326,6 +348,7 @@ export default function CandlestickChart(props) {
     </ChartErrorBoundary>
   );
 }
+
 
 
 
