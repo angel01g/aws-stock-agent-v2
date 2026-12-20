@@ -74,3 +74,4 @@ if (typeof window !== "undefined") {
     }
   }, 1200);
 }
+
