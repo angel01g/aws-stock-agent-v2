@@ -6,11 +6,11 @@ export const COGNITO_CLIENT_ID = import.meta.env.VITE_COGNITO_CLIENT_ID;
 
 export const CURRENCY_META = {
   USD: { symbol: "$", rateFromUSD: 1 },
-  INR: { symbol: "\u20B9", rateToUSD: 92.40 },
-  JPY: { symbol: "\u00A5", rateToUSD: 161.82 },
-  GBP: { symbol: "\u00A3", rateToUSD: 0.783 },
-  EUR: { symbol: "\u20AC", rateToUSD: 0.937 },
-  AUD: { symbol: "A$", rateToUSD: 1.549 }
+  INR: { symbol: "\u20B9", rateFromUSD: 92.40 },
+  JPY: { symbol: "\u00A5", rateFromUSD: 161.82 },
+  GBP: { symbol: "\u00A3", rateFromUSD: 0.783 },
+  EUR: { symbol: "\u20AC", rateFromUSD: 0.937 },
+  AUD: { symbol: "A$", rateFromUSD: 1.549 }
 };
 
 export const BASE_SYMBOL_INFO = {
@@ -111,4 +111,5 @@ export const EXCHANGE_TZ = {
   ASX: { label: "AEST (UTC+10:00)", offsetSec: 36000 },
   CRYPTO: { label: "UTC (UTC+0:00)", offsetSec: 0 }
 };
+
 

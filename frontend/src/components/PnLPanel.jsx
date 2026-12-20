@@ -136,16 +136,12 @@ export default function PnLPanel({ activeSymbol, onSelectSymbol }) {
     let mounted = true;
     const pullRates = async () => {
       try {
-        const r = await fetch("https://er-api.com");
+        const r = await fetch("https://er-api.com/v6/latest/USD");
         const data = await r.json();
         if (mounted && data?.rates) {
           setLiveFxToInr({
             INR: 1,
-            USD: +(1 / data.rates.USD).toFixed(4),
-            GBP: +(1 / data.rates.GBP).toFixed(4),
-            EUR: +(1 / data.rates.EUR).toFixed(4),
-            JPY: +(1 / data.rates.JPY).toFixed(4),
-            AUD: +(1 / data.rates.AUD).toFixed(4)
+            USD: 1, INR: +data.rates.INR.toFixed(4), GBP: +data.rates.GBP.toFixed(4), EUR: +data.rates.EUR.toFixed(4), JPY: +data.rates.JPY.toFixed(4), AUD: +data.rates.AUD.toFixed(4)
           });
           setFxUpdatedAt(new Date().toLocaleTimeString());
         }
@@ -219,7 +215,7 @@ export default function PnLPanel({ activeSymbol, onSelectSymbol }) {
   const estTotalUSD = livePriceUSD * (parseFloat(qty) || 0);
   const isWishlisted = wishlist.includes(selectedSymbol);
 
-  const liveToRate = (CURRENCY_META[convTo]?.rateFromUSD || 1) * fxJitter; const convertedValue = ((parseFloat(convAmt) || 0) / (CURRENCY_META[convFrom]?.rateFromUSD || 1)) * liveToRate;
+  const toR = (liveFxToInr[convTo] && convTo !== "INR" ? liveFxToInr[convTo] : (convTo === "INR" && liveFxToInr.INR > 1 ? liveFxToInr.INR : CURRENCY_META[convTo]?.rateFromUSD || 1)); const fromR = (liveFxToInr[convFrom] && convFrom !== "INR" ? liveFxToInr[convFrom] : (convFrom === "INR" && liveFxToInr.INR > 1 ? liveFxToInr.INR : CURRENCY_META[convFrom]?.rateFromUSD || 1)); const liveToRate = toR * fxJitter; const convertedValue = ((parseFloat(convAmt) || 0) / fromR) * liveToRate;
 
   const filteredSymbols = visibleSymbols.filter((s) => {
     const it = allSymbols[s];
@@ -783,6 +779,7 @@ export default function PnLPanel({ activeSymbol, onSelectSymbol }) {
     </div>
   );
 }
+
 
 
 
