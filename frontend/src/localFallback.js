@@ -86,3 +86,24 @@ if (typeof window !== "undefined") {
   setTimeout(emitAll, 1500);
 }
 
+
+if (typeof window !== "undefined") {
+  let activeChartSym = "AAPL";
+  window.addEventListener("stockAgent:selectSymbol", (e) => { if (e.detail) activeChartSym = e.detail; });
+  const livePrices = {};
+  setInterval(() => {
+    const syms = Object.keys(SYMBOL_INFO);
+    const batch = new Set([activeChartSym, "7203", "AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "META", "TSLA", "RELIANCE", "GOLD"]);
+    for (let i = 0; i < 6; i++) batch.add(syms[Math.floor(Math.random() * syms.length)]);
+    for (const sym of batch) {
+      const base = SYMBOL_INFO[sym]?.base || 150;
+      const prev = livePrices[sym] || base;
+      const close = +(prev * (1 + (Math.random() - 0.49) * 0.0025)).toFixed(2);
+      livePrices[sym] = close;
+      const pct = +(((close - base) / base) * 100).toFixed(2);
+      window.dispatchEvent(new CustomEvent("stockAgent:simTick", {
+        detail: { symbol: sym, timestamp: Date.now(), open: prev, high: +(Math.max(prev, close) * 1.0008).toFixed(2), low: +(Math.min(prev, close) * 0.9992).toFixed(2), close, price: close, percent_change: pct, change_pct: pct }
+      }));
+    }
+  }, 1200);
+}
