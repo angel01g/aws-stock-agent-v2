@@ -43,6 +43,17 @@ if (typeof window !== "undefined") {
     if (url.includes("/api/news")) {
       return new Response(JSON.stringify({ news: [] }), { headers: { "Content-Type": "application/json" } });
     }
+        if (url.includes("/api/signals")) {
+      const sigs = [
+        { signal_id: "s1", timestamp: Date.now() - 12000, symbol: "NVDA", direction: "BUY", confidence: 0.89, price: 136.2, strategy: "MA20/50 + AI GPU News" },
+        { signal_id: "s2", timestamp: Date.now() - 35000, symbol: "RELIANCE", direction: "BUY", confidence: 0.84, price: 1312.5, strategy: "RSI 44 Rebound + FII Flow" },
+        { signal_id: "s3", timestamp: Date.now() - 58000, symbol: "GOLD", direction: "BUY", confidence: 0.86, price: 2648.5, strategy: "Bollinger Breakout + Reserve Inflow" },
+        { signal_id: "s4", timestamp: Date.now() - 82000, symbol: "TSLA", direction: "SELL", confidence: 0.82, price: 348.5, strategy: "Upper Band Rejection + Margin News" },
+        { signal_id: "s5", timestamp: Date.now() - 110000, symbol: "ASML", direction: "BUY", confidence: 0.81, price: 742.6, strategy: "Bullish Harami + EUV Backlog" },
+        { signal_id: "s6", timestamp: Date.now() - 140000, symbol: "7203", direction: "BUY", confidence: 0.80, price: 2845.0, strategy: "MA20 Golden Cross + Hybrid Sales" }
+      ];
+      return new Response(JSON.stringify({ signals: sigs }), { headers: { "Content-Type": "application/json" } });
+    }
     return new Response(JSON.stringify({ ok: true, orders: [], items: [], signals: [] }), { headers: { "Content-Type": "application/json" } });
   };
 }
@@ -74,3 +85,4 @@ if (typeof window !== "undefined") {
   setTimeout(emitAll, 400);
   setTimeout(emitAll, 1500);
 }
+
