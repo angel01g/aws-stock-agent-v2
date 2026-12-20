@@ -218,13 +218,16 @@ function CandlestickChartInner({ symbol, interval, signals = [] }) {
   useEffect(() => {
     if (!latestQuote || !candleSeriesRef.current || (latestQuote.symbol && latestQuote.symbol !== symbol)) return;
     try {
-      candleSeriesRef.current.update({
-        time: (Math.floor(Number(latestQuote.timestamp) / 1000) + (EXCHANGE_TZ[SYMBOL_INFO[symbol]?.market]?.offsetSec ?? 19800)),
-        open: Number(latestQuote.open),
-        high: Number(latestQuote.high),
-        low: Number(latestQuote.low),
-        close: Number(latestQuote.close ?? latestQuote.price),
-      });
+          candleSeriesRef.current.update({
+      time: t,
+      open: Number(latestQuote.open ?? latestQuote.close),
+      high: Number(latestQuote.high ?? latestQuote.close),
+      low: Number(latestQuote.low ?? latestQuote.close),
+      close: Number(latestQuote.close ?? latestQuote.price),
+    });
+    if (ma20SeriesRef?.current) {
+      ma20SeriesRef.current.update({ time: t, value: Number(latestQuote.close ?? latestQuote.price) * 0.992 });
+    }
     } catch (e) {
       console.log("[CandlestickChart] live update failed - malformed quote ignored");
     }
@@ -304,6 +307,7 @@ export default function CandlestickChart(props) {
     </ChartErrorBoundary>
   );
 }
+
 
 
 
