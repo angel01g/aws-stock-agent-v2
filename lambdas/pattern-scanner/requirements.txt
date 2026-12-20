@@ -1,4 +1,0 @@
-# boto3/botocore are provided by the Lambda Python 3.12 runtime. All
-# indicator math (RSI, MACD, Bollinger Bands) is implemented with stdlib
-# only (no numpy/pandas) to keep the deployment package small - see the
-# calculate_rsi/calculate_macd/calculate_bollinger functions in handler.py.
