@@ -400,7 +400,7 @@ export default function PnLPanel({ activeSymbol, onSelectSymbol }) {
             <div key={i} className="bg-panel/90 border border-border/80 rounded p-2 text-xs">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold text-white">{pat.name}</span>
-                <span className={`shrink-0 text-[10px] font-bold px-2 py-0.5 rounded ${pat.bias === "BULLISH" ? "bg-bull/20 text-bull" : pat.bias === "BEARISH" ? "bg-bear/20 text-bear" : "bg-neutral/20 text-neutral"}`}>{pat.bias}</span>
+                <span className={`shrink-0 text-[10px] font-bold px-2 py-0.5 rounded ${pat.bias === "BULLISH" ? "bg-bull/20 text-bull" : pat.bias === "BEARISH" ? "bg-bear/20 text-bear" : "bg-neutral/20 text-neutral"}`}>{pat.bias} • {pat.bias === "BULLISH" ? "BUY NOW" : pat.bias === "BEARISH" ? "SELL / EXIT" : "WAIT"}</span>
               </div>
               <p className="text-[11px] text-neutral mt-1 leading-snug">{pat.desc}</p>
             </div>
@@ -758,5 +758,6 @@ export default function PnLPanel({ activeSymbol, onSelectSymbol }) {
     </div>
   );
 }
+
 
 
