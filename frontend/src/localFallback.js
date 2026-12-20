@@ -59,3 +59,18 @@ if (typeof window !== "undefined") {
     }));
   }, 800);
 }
+
+if (typeof window !== "undefined") {
+  const emitAll = () => {
+    for (const [sym, info] of Object.entries(SYMBOL_INFO)) {
+      const base = info.base || 150;
+      const close = +(base * (1 + (Math.random() - 0.48) * 0.028)).toFixed(2);
+      const pct = +(((close - base) / base) * 100).toFixed(2);
+      window.dispatchEvent(new CustomEvent("stockAgent:simTick", {
+        detail: { symbol: sym, timestamp: Date.now(), open: base, high: +(close * 1.002).toFixed(2), low: +(close * 0.998).toFixed(2), close, price: close, percent_change: pct, change_pct: pct }
+      }));
+    }
+  };
+  setTimeout(emitAll, 400);
+  setTimeout(emitAll, 1500);
+}
