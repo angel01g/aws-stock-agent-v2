@@ -1,3 +1,4 @@
+import ChartReplayBar from "./components/ChartReplayBar";
 import QuantAndNewsDesk from "./components/QuantAndNewsDesk";
 // AI AGENT SIMULATION ONLY — Not SEBI/SEC/FCA registered investment advice. Sandbox demo only; zero real orders.<Authenticator> (inside
 // AuthProvider, from components/AuthProvider.jsx) gates ALL of its
@@ -108,6 +109,7 @@ function AppContent() {
 
           <div className="grid grid-cols-1 lg:grid-cols-10 gap-3 p-3">
             <div className="lg:col-span-7 flex flex-col gap-3">
+              <ChartReplayBar symbol={activeSymbol} />
               <CandlestickChart symbol={activeSymbol} interval={interval} signals={[]} />
               <VolumeChart symbol={activeSymbol} />
               <RSIChart symbol={activeSymbol} />
@@ -149,6 +151,7 @@ export default function App() {
     </AuthContextProvider>
   );
 }
+
 
 
 
