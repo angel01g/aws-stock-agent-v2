@@ -310,23 +310,11 @@ function CandlestickChartInner({ symbol, interval, signals = [] }) {
             color: isOpen ? "#34d399" : "#f87171"
           }}>
             <span>{isOpen ? `? ${mkt} MARKET OPEN — LIVE STREAMING` : `¦ ${mkt} MARKET CLOSED — FROZEN AT LAST OFFICIAL CLOSE (NO FAKE TICKS)`}</span>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: "8px", fontSize: "11px" }}>{!isOpen && (<button type="button" onClick={() => setReplayOn((v) => !v)} style={{ background: replayOn ? "#ef4444" : "#2563eb", color: "#fff", border: "none", borderRadius: "4px", padding: "3px 8px", fontWeight: 700, cursor: "pointer" }}>{replayOn ? "¦ Stop Replay" : "? Replay Last Session"}</button>)}<span>{isOpen ? "Real-Time Active" : "Click any candle to inspect pattern"}</span></span>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: "8px", fontSize: "11px" }}>{!isOpen && (<button type="button" onClick={() => setReplayOn((v) => !v)} style={{ background: replayOn ? "#ef4444" : "#2563eb", color: "#fff", border: "none", borderRadius: "4px", padding: "3px 8px", fontWeight: 700, cursor: "pointer" }}>{replayOn ? "¦ Stop Replay" : "? Replay Last Session"}</button>)}<span>{isOpen ? "Real-Time Active" : "Opens Next Trading Session"}</span></span>
           </div>
         );
       })()}
       <div ref={containerRef} className="w-full" style={{ display: loading || error ? "none" : "block" }} />
-      {clickedPattern && (
-        <div style={{ marginTop: "8px", padding: "8px 12px", borderRadius: "6px", background: "rgba(30, 41, 59, 0.9)", border: "1px solid #38bdf8", display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "8px", fontSize: "12px" }}>
-          <div>
-            <strong style={{ color: "#38bdf8" }}>INSPECTED CANDLE PATTERN:</strong>{" "}
-            <strong style={{ color: "#fff" }}>{clickedPattern.pattern}</strong>{" "}
-            <span style={{ padding: "2px 6px", borderRadius: "4px", fontWeight: 700, fontSize: "11px", background: clickedPattern.isBull ? "rgba(16,185,129,0.2)" : "rgba(239,68,68,0.2)", color: clickedPattern.isBull ? "#34d399" : "#f87171" }}>{clickedPattern.action}</span>
-          </div>
-          <div style={{ fontFamily: "monospace", color: "#cbd5e1" }}>
-            O: {clickedPattern.open} | H: {clickedPattern.high} | L: {clickedPattern.low} | C: {clickedPattern.close}
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -358,18 +346,12 @@ export default function CandlestickChart(props) {
   useEffect(() => {
     if (typeof window !== "undefined") window.__replaySession = replayOn;
   }, [replayOn]);
-  const [replayOn, setReplayOn] = useState(false);
-  const [clickedPattern, setClickedPattern] = useState(null);
-  useEffect(() => {
-    if (typeof window !== "undefined") window.__replaySession = replayOn;
-  }, [replayOn]);
   return (
     <ChartErrorBoundary>
       <CandlestickChartInner {...props} />
     </ChartErrorBoundary>
   );
 }
-
 
 
 
