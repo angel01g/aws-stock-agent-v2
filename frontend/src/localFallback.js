@@ -22,7 +22,7 @@ export function isExchangeOpen(market) {
 
 function getLastSessionCloseMs(market) {
   const now = new Date();
-  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 15, 30, 0));
+  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 10, 0, 0));
   while (d.getUTCDay() === 0 || d.getUTCDay() === 6 || d.getTime() > now.getTime()) {
     d.setUTCDate(d.getUTCDate() - 1);
   }
@@ -109,3 +109,4 @@ if (typeof window !== "undefined") {
     }
   }, 1500);
 }
+

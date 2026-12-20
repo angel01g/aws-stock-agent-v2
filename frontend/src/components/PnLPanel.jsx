@@ -215,7 +215,7 @@ export default function PnLPanel({ activeSymbol, onSelectSymbol }) {
   const estTotalUSD = livePriceUSD * (parseFloat(qty) || 0);
   const isWishlisted = wishlist.includes(selectedSymbol);
 
-  const toR = (liveFxToInr[convTo] && convTo !== "INR" ? liveFxToInr[convTo] : (convTo === "INR" && liveFxToInr.INR > 1 ? liveFxToInr.INR : CURRENCY_META[convTo]?.rateFromUSD || 1)); const fromR = (liveFxToInr[convFrom] && convFrom !== "INR" ? liveFxToInr[convFrom] : (convFrom === "INR" && liveFxToInr.INR > 1 ? liveFxToInr.INR : CURRENCY_META[convFrom]?.rateFromUSD || 1)); const liveToRate = toR * fxJitter; const convertedValue = ((parseFloat(convAmt) || 0) / fromR) * liveToRate;
+  const toR = (liveFxToInr[convTo] && convTo !== "INR" ? liveFxToInr[convTo] : (convTo === "INR" && liveFxToInr.INR > 1 ? liveFxToInr.INR : CURRENCY_META[convTo]?.rateFromUSD || 1)); const fromR = (liveFxToInr[convFrom] && convFrom !== "INR" ? liveFxToInr[convFrom] : (convFrom === "INR" && liveFxToInr.INR > 1 ? liveFxToInr.INR : CURRENCY_META[convFrom]?.rateFromUSD || 1)); const toR = convTo === "INR" ? (liveFxToInr.INR > 1 ? liveFxToInr.INR : 92.40) : (liveFxToInr[convTo] && liveFxToInr[convTo] !== 1 ? liveFxToInr[convTo] : (CURRENCY_META[convTo]?.rateFromUSD || 1)); const fromR = convFrom === "INR" ? (liveFxToInr.INR > 1 ? liveFxToInr.INR : 92.40) : (liveFxToInr[convFrom] && liveFxToInr[convFrom] !== 1 ? liveFxToInr[convFrom] : (CURRENCY_META[convFrom]?.rateFromUSD || 1)); const liveToRate = toR * fxJitter; const convertedValue = ((parseFloat(convAmt) || 0) / fromR) * liveToRate;
 
   const filteredSymbols = visibleSymbols.filter((s) => {
     const it = allSymbols[s];
@@ -779,6 +779,7 @@ export default function PnLPanel({ activeSymbol, onSelectSymbol }) {
     </div>
   );
 }
+
 
 
 
