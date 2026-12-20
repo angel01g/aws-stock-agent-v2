@@ -59,8 +59,8 @@ export default function HeatmapStrip({ activeSymbol, onSelectSymbol }) {
             <div className="text-xs font-mono text-white/90 mt-0.5">
               {sign}{Number(row.price).toFixed(2)}
             </div>
-            <div className={`text-[11px] font-bold mt-0.5 ${isPos ? "text-bull" : "text-bear"}`}>
-              {isPos ? "? +" : "? "}{row.pct.toFixed(2)}%
+            <div className={`text-[11px] font-bold mt-0.5 ${isPos ? "+" : ""}`}>
+              {isPos ? "+" : ""}{row.pct.toFixed(2)}%
             </div>
           </button>
         );
