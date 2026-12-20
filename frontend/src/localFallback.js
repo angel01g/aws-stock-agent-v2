@@ -11,10 +11,10 @@ function getSeries(sym, baseOverride, interval = "1m") {
   const arr = [];
   for (let i = 100; i >= 0; i--) {
     const ts = Date.now() - i * step;
-    const d = (Math.sin(i / 5) * 0.004 + (Math.random() - 0.48) * 0.005) * p;
+    const d = (Math.sin(i / 5) * 0.005 + (Math.random() - 0.48) * 0.006) * p;
     const open = +p.toFixed(2);
     const close = +(p + d).toFixed(2);
-    arr.push({ symbol: sym, timestamp: ts, open, high: +(Math.max(open, close) * 1.002).toFixed(2), low: +(Math.min(open, close) * 0.998).toFixed(2), close, volume: Math.floor(15000 + Math.random() * 50000) });
+    arr.push({ symbol: sym, timestamp: ts, open, high: +(Math.max(open, close) * 1.0025).toFixed(2), low: +(Math.min(open, close) * 0.9975).toFixed(2), close, volume: Math.floor(15000 + Math.random() * 50000) });
     p = close;
   }
   store[key] = arr;
@@ -54,24 +54,29 @@ if (typeof window !== "undefined") {
 
   let activeChartSym = "AAPL";
   window.addEventListener("stockAgent:selectSymbol", (e) => { if (e.detail) activeChartSym = e.detail; });
-  const livePrices = {};
+  let stepCounter = 101;
   let forwardTs = Date.now() + 60000;
 
   setInterval(() => {
     forwardTs += 60000;
+    stepCounter++;
     const syms = Object.keys(SYMBOL_INFO);
     const batch = new Set([activeChartSym, "7203", "AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "META", "TSLA", "RELIANCE", "GOLD"]);
     for (let i = 0; i < 6; i++) batch.add(syms[Math.floor(Math.random() * syms.length)]);
     for (const sym of batch) {
+      const series = getSeries(sym);
+      const lastBar = series[series.length - 1];
       const base = SYMBOL_INFO[sym]?.base || 150;
-      const prev = livePrices[sym] || base;
-      const close = +(prev * (1 + (Math.random() - 0.485) * 0.004)).toFixed(2);
-      livePrices[sym] = close;
+      const prev = lastBar ? lastBar.close : base;
+      const d = (Math.sin(stepCounter / 5) * 0.005 + (Math.random() - 0.48) * 0.006) * prev;
+      const close = +(prev + d).toFixed(2);
+      const high = +(Math.max(prev, close) * 1.0025).toFixed(2);
+      const low = +(Math.min(prev, close) * 0.9975).toFixed(2);
       const pct = +(((close - base) / base) * 100).toFixed(2);
-      window.dispatchEvent(new CustomEvent("stockAgent:simTick", {
-        detail: { symbol: sym, timestamp: forwardTs, open: prev, high: +(Math.max(prev, close) * 1.0012).toFixed(2), low: +(Math.min(prev, close) * 0.9988).toFixed(2), close, price: close, percent_change: pct, change_pct: pct }
-      }));
+      const bar = { symbol: sym, timestamp: forwardTs, open: prev, high, low, close, price: close, percent_change: pct, change_pct: pct, volume: Math.floor(15000 + Math.random() * 50000) };
+      series.push(bar);
+      if (series.length > 160) series.shift();
+      window.dispatchEvent(new CustomEvent("stockAgent:simTick", { detail: bar }));
     }
-  }, 1200);
+  }, 1500);
 }
-
