@@ -29,7 +29,7 @@ export default function LiveTicker({ activeSymbol, onSelectSymbol }) {
   }, []);
 
   return (
-    <div className="bg-surface/90 border-b border-border px-3 py-1.5 flex items-center gap-4 overflow-x-auto text-xs">
+    <div style={{ background: "#0f172a", borderBottom: "1px solid #1e293b", padding: "6px 12px", display: "flex", gap: "16px", overflowX: "auto", alignItems: "center", minHeight: "34px" }}>
       {SYMBOLS.map((sym) => {
         const info = SYMBOL_INFO[sym] || {};
         const sign = CURRENCY_META[info.currency]?.symbol || "$";
@@ -41,13 +41,23 @@ export default function LiveTicker({ activeSymbol, onSelectSymbol }) {
             key={sym}
             type="button"
             onClick={() => onSelectSymbol && onSelectSymbol(sym)}
-            className={`shrink-0 flex items-center gap-1.5 px-2 py-0.5 rounded transition ${
-              isSel ? "bg-accent/25 text-white font-bold" : "hover:bg-panel text-white/90"
-            }`}
+            style={{
+              flexShrink: 0,
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "6px",
+              padding: "2px 8px",
+              borderRadius: "4px",
+              background: isSel ? "#1e3a8a" : "transparent",
+              color: "#ffffff",
+              fontSize: "12px",
+              cursor: "pointer",
+              border: "none"
+            }}
           >
-            <span className="font-bold">{sym}</span>
-            <span className="font-mono text-slate-300">{sign}{Number(row.price).toFixed(2)}</span>
-            <span className={`font-semibold text-[11px] ${isPos ? "text-[#34d399]" : "text-[#f87171]"}`}>
+            <strong style={{ color: "#ffffff" }}>{sym}</strong>
+            <span style={{ color: "#cbd5e1", fontFamily: "monospace" }}>{sign}{Number(row.price).toFixed(2)}</span>
+            <span style={{ color: isPos ? "#34d399" : "#f87171", fontWeight: 700, fontSize: "11px" }}>
               {isPos ? `+${row.pct.toFixed(2)}%` : `${row.pct.toFixed(2)}%`}
             </span>
           </button>
@@ -56,6 +66,3 @@ export default function LiveTicker({ activeSymbol, onSelectSymbol }) {
     </div>
   );
 }
-
-
-
