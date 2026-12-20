@@ -355,6 +355,10 @@ function getMarketSessionStatus(market) {
 }
 export default function CandlestickChart(props) {
   const [replayOn, setReplayOn] = useState(false);
+  useEffect(() => {
+    if (typeof window !== "undefined") window.__replaySession = replayOn;
+  }, [replayOn]);
+  const [replayOn, setReplayOn] = useState(false);
   const [clickedPattern, setClickedPattern] = useState(null);
   useEffect(() => {
     if (typeof window !== "undefined") window.__replaySession = replayOn;
@@ -365,6 +369,7 @@ export default function CandlestickChart(props) {
     </ChartErrorBoundary>
   );
 }
+
 
 
 
