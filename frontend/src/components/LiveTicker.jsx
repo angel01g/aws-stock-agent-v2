@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { SYMBOLS, SYMBOL_INFO, CURRENCY_META , SYMBOL_INFO, CURRENCY_META } from "../config";
+import { SYMBOLS, SYMBOL_INFO, CURRENCY_META } from "../config";
 
 export default function LiveTicker({ activeSymbol, onSelectSymbol }) {
   const [ticks, setTicks] = useState(() => {
@@ -56,4 +56,6 @@ export default function LiveTicker({ activeSymbol, onSelectSymbol }) {
     </div>
   );
 }
+
+
 
