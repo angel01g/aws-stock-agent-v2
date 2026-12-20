@@ -286,7 +286,7 @@ function CandlestickChartInner({ symbol, interval, signals = [] }) {
 
       {loading && (
         <div className="h-[360px] flex items-center justify-center text-neutral text-sm animate-pulse">
-          Loading candlesâ€¦
+          Loading candlesÃ¢â‚¬Â¦
         </div>
       )}
       {error && !loading && (
@@ -309,7 +309,7 @@ function CandlestickChartInner({ symbol, interval, signals = [] }) {
             border: isOpen ? "1px solid rgba(16, 185, 129, 0.45)" : "1px solid rgba(239, 68, 68, 0.5)",
             color: isOpen ? "#34d399" : "#f87171"
           }}>
-            <span>{isOpen ? `? ${mkt} MARKET OPEN — LIVE STREAMING` : `¦ ${mkt} MARKET CLOSED — FROZEN AT LAST OFFICIAL CLOSE (NO FAKE TICKS)`}</span>
+            <span>{isOpen ? `? ${mkt} MARKET OPEN â€” LIVE STREAMING` : `CLOSED: ${mkt} MARKET CLOSED â€” FROZEN AT LAST OFFICIAL CLOSE (NO FAKE TICKS)`}</span>
             <span style={{ fontSize: "11px", opacity: 0.9 }}>{isOpen ? "Real-Time Active" : "Opens Next Trading Session"}</span>
           </div>
         );
@@ -338,7 +338,7 @@ function getMarketSessionStatus(market) {
   const w = windows[market] || [870, 1260];
   const isOpen = utcMins >= w[0] && utcMins <= w[1];
   return isOpen
-    ? { open: true, text: "MARKET OPEN • LIVE" }
+    ? { open: true, text: "MARKET OPEN â€¢ LIVE" }
     : { open: false, text: "MARKET CLOSED (After-Hours Replay)" };
 }
 export default function CandlestickChart(props) {

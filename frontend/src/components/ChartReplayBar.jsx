@@ -45,7 +45,7 @@ export default function ChartReplayBar({ symbol }) {
               onClick={() => setReplayOn((v) => !v)}
               style={{ background: replayOn ? "#ef4444" : "#2563eb", color: "#fff", border: "none", borderRadius: "4px", padding: "4px 10px", fontWeight: 700, cursor: "pointer" }}
             >
-              {replayOn ? "¦ Stop Session Replay" : "? Replay Last Session"}
+              {replayOn ? "STOP SESSION REPLAY" : "? Replay Last Session"}
             </button>
           )}
           <button
