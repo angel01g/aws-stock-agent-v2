@@ -18,7 +18,7 @@ export default defineConfig(({ mode }) => {
   const wsTarget = env.VITE_WS_ENDPOINT || "ws://localhost:3001";
 
   return {
-    plugins: [react()],
+    base: "/aws-stock-agent-v2/", plugins: [react()],
     server: {
       proxy: {
         "/api": {
@@ -39,3 +39,4 @@ export default defineConfig(({ mode }) => {
     },
   };
 });
+

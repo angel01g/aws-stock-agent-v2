@@ -1,3 +1,4 @@
+import "./localFallback";
 // PAPER TRADING ONLY. Not financial advice.
 // Trading involves risk of loss.
 //
@@ -17,3 +18,4 @@ ReactDOM.createRoot(document.getElementById("root")).render(
     <App />
   </React.StrictMode>
 );
+
