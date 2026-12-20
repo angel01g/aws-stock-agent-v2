@@ -45,7 +45,7 @@ export default function ChartReplayBar({ symbol }) {
               onClick={() => setReplayOn((v) => !v)}
               style={{ background: replayOn ? "#ef4444" : "#2563eb", color: "#fff", border: "none", borderRadius: "4px", padding: "4px 10px", fontWeight: 700, cursor: "pointer" }}
             >
-              {replayOn ? "STOP SESSION REPLAY" : "? Replay Last Session"}
+              {replayOn ? "STOP SESSION REPLAY" : "REPLAY LAST SESSION"}
             </button>
           )}
           <button
@@ -53,7 +53,7 @@ export default function ChartReplayBar({ symbol }) {
             onClick={inspectSelectedCandle}
             style={{ background: "#0f766e", color: "#fff", border: "none", borderRadius: "4px", padding: "4px 10px", fontWeight: 700, cursor: "pointer" }}
           >
-            ?? Inspect Candle Pattern
+            INSPECT CANDLE PATTERN
           </button>
         </div>
         <span style={{ color: "#94a3b8", fontSize: "11px" }}>
