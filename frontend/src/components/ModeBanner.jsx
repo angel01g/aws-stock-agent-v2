@@ -1,4 +1,4 @@
-// PAPER TRADING ONLY. Not financial advice.
+// AI AGENT SIMULATION ONLY - Not SEBI, SEC, or FCA registered investment advice. Sandbox demo only; zero real-money orders.
 // Trading involves risk of loss.
 //
 // frontend/src/components/ModeBanner.jsx
@@ -67,7 +67,7 @@ export default function ModeBanner() {
       role="status"
       aria-live="polite"
     >
-      {isLive ? "🔴 LIVE TRADING — Real money at risk" : "📄 PAPER TRADING — No real orders"}
+      {isLive ? "🔴 LIVE TRADING — Real money at risk" : "📄 AI AGENT SIMULATION ONLY - Not SEBI, SEC, or FCA registered investment advice. Sandbox demo only; zero real-money orders."}
       {error && <span className="ml-2 text-xs opacity-70">(mode endpoint unreachable, showing default)</span>}
     </div>
   );

@@ -1,12 +1,4 @@
-// PAPER TRADING ONLY. Not financial advice.
-// Trading involves risk of loss.
-//
-// frontend/src/components/HeatmapStrip.jsx
-// ----------------------------------------------
-// 6 tiles, one per symbol, color-banded by day percent change. Clicking
-// a tile sets the active symbol for every chart in App.jsx.
-
-import React from "react";
+// AI AGENT SIMULATION ONLY — Not SEBI/SEC/FCA registered investment advice. Sandbox demo only; zero real orders."react";
 import { useWebSocket } from "../hooks/useWebSocket";
 import { SYMBOLS, SYMBOL_INFO, HEATMAP_STRONG_POSITIVE_PCT, HEATMAP_STRONG_NEGATIVE_PCT } from "../config";
 
@@ -28,7 +20,7 @@ function HeatmapTile({ symbol, isActive, onSelect }) {
   return (
     <button
       onClick={() => onSelect(symbol)}
-      className={`flex flex-col items-start p-3 rounded-lg border transition-colors text-left ${tileColorClass(
+      className={`shrink-0 min-w-[125px] flex flex-col items-start px-3 py-2 rounded-lg border transition-colors text-left ${tileColorClass(
         pct
       )} ${isActive ? "border-accent" : "border-border"}`}
     >
@@ -54,10 +46,11 @@ function HeatmapTile({ symbol, isActive, onSelect }) {
 
 export default function HeatmapStrip({ activeSymbol, onSelectSymbol }) {
   return (
-    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2 p-3">
+    <div className="flex gap-2 overflow-x-auto pb-1.5 p-3">
       {SYMBOLS.map((symbol) => (
         <HeatmapTile key={symbol} symbol={symbol} isActive={symbol === activeSymbol} onSelect={onSelectSymbol} />
       ))}
     </div>
   );
 }
+

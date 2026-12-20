@@ -1,17 +1,5 @@
-// PAPER TRADING ONLY. Not financial advice.
-// Trading involves risk of loss.
-//
-// frontend/src/App.jsx
-// -----------------------
-// LAYER 5 UPDATE: wraps the app in AuthProvider (Cognito/Amplify) and
-// the real OrderTicketProvider (replacing Layer 3's inline no-op
-// stub). Adds KillSwitchButton to the header, OrderTicket + OrderHistory
-// to the right column, and an admin-only /audit route.
-//
-// Still using the Layer 4 hand-rolled hash router (no react-router-dom
-// added) - /audit follows the same pattern as /backtest.
-//
-// ⚠️ DESIGN CONFLICT FLAG: Amplify's <Authenticator> (inside
+import QuantAndNewsDesk from "./components/QuantAndNewsDesk";
+// AI AGENT SIMULATION ONLY � Not SEBI/SEC/FCA registered investment advice. Sandbox demo only; zero real orders.<Authenticator> (inside
 // AuthProvider, from components/AuthProvider.jsx) gates ALL of its
 // children behind sign-in by design - there is no "render some children
 // publicly, gate others" mode built into it. But Layer 3/4 explicitly
@@ -89,7 +77,7 @@ function NavHeader({ page, onNavigate }) {
 }
 
 function AppContent() {
-  const [activeSymbol, setActiveSymbol] = useState(SYMBOLS[0]);
+  const [activeSymbol, setActiveSymbol] = useState(SYMBOLS[0]); React.useEffect(() => { const h = (e) => setActiveSymbol(e.detail); window.addEventListener("stockAgent:selectSymbol", h); return () => window.removeEventListener("stockAgent:selectSymbol", h); }, []);
   const [interval] = useState(DEFAULT_INTERVAL);
   const [page, setPage] = useState(getPageFromHash());
   const { isAdmin } = useAuth();
@@ -124,6 +112,7 @@ function AppContent() {
               <VolumeChart symbol={activeSymbol} />
               <RSIChart symbol={activeSymbol} />
               <MACDChart symbol={activeSymbol} />
+            <QuantAndNewsDesk selectedSymbol={activeSymbol} onSelectSymbol={setActiveSymbol} />
             </div>
 
             <div className="lg:col-span-3 flex flex-col gap-3">
@@ -160,3 +149,6 @@ export default function App() {
     </AuthContextProvider>
   );
 }
+
+
+

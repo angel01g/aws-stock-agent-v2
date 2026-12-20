@@ -15,7 +15,7 @@
 import React, { useEffect, useRef, useState, useCallback } from "react";
 import { createChart, CrosshairMode } from "lightweight-charts";
 import { useWebSocket } from "../hooks/useWebSocket";
-import { API_ENDPOINT, MAX_CANDLES_DISPLAY, MA_PERIODS } from "../config";
+import { API_ENDPOINT, MAX_CANDLES_DISPLAY, MA_PERIODS , SYMBOL_INFO, CURRENCY_META, EXCHANGE_TZ } from "../config";
 
 // ---------------------------------------------------------------------
 // Error boundary (class component - required by React for boundaries)
@@ -81,6 +81,15 @@ function bollinger(values, period = 20, stdDevMultiplier = 2) {
 function CandlestickChartInner({ symbol, interval, signals = [] }) {
   const containerRef = useRef(null);
   const chartRef = useRef(null);
+  useEffect(() => {
+    if (!chartRef.current) return;
+    const code = SYMBOL_INFO[symbol]?.currency || "USD";
+    const signMap = { USD: "$", INR: "\u20B9", JPY: "\u00A5", GBP: "\u00A3", EUR: "\u20AC", AUD: "A$" };
+    const s = signMap[code] || "$";
+    chartRef.current.applyOptions({
+      localization: { priceFormatter: (p) => `${s}${Number(p).toFixed(2)}` },
+    });
+  }, [symbol]);
   const candleSeriesRef = useRef(null);
   const maSeriesRefs = useRef({});
   const bollUpperRef = useRef(null);
@@ -98,6 +107,13 @@ function CandlestickChartInner({ symbol, interval, signals = [] }) {
     if (!containerRef.current) return;
 
     const chart = createChart(containerRef.current, {
+      localization: {
+        priceFormatter: (p) => {
+          const code = SYMBOL_INFO[symbol]?.currency || "USD";
+          const s = CURRENCY_META[code]?.symbol || "$";
+          const liveCode = SYMBOL_INFO[symbol]?.currency || "USD"; const liveSign = liveCode === "INR" ? "\u20B9" : (CURRENCY_META[liveCode]?.symbol || "$"); return `${liveSign}${Number(p).toFixed(2)}`;
+        },
+      },
       layout: { background: { color: "#0f1117" }, textColor: "#94a3b8" },
       grid: {
         vertLines: { color: "#2a2d3a" },
@@ -172,7 +188,7 @@ function CandlestickChartInner({ symbol, interval, signals = [] }) {
     if (!candleSeriesRef.current || candles.length === 0) return;
 
     const formatted = candles.map((c) => ({
-      time: Math.floor(Number(c.timestamp) / 1000),
+      time: (Math.floor(Number(c.timestamp) / 1000) + (EXCHANGE_TZ[SYMBOL_INFO[symbol]?.market]?.offsetSec ?? 19800)),
       open: Number(c.open),
       high: Number(c.high),
       low: Number(c.low),
@@ -200,10 +216,10 @@ function CandlestickChartInner({ symbol, interval, signals = [] }) {
 
   // --- Stream live quote updates into the last candle ---
   useEffect(() => {
-    if (!latestQuote || !candleSeriesRef.current) return;
+    if (!latestQuote || !candleSeriesRef.current || (latestQuote.symbol && latestQuote.symbol !== symbol)) return;
     try {
       candleSeriesRef.current.update({
-        time: Math.floor(Number(latestQuote.timestamp) / 1000),
+        time: (Math.floor(Number(latestQuote.timestamp) / 1000) + (EXCHANGE_TZ[SYMBOL_INFO[symbol]?.market]?.offsetSec ?? 19800)),
         open: Number(latestQuote.open),
         high: Number(latestQuote.high),
         low: Number(latestQuote.low),
@@ -288,3 +304,7 @@ export default function CandlestickChart(props) {
     </ChartErrorBoundary>
   );
 }
+
+
+
+

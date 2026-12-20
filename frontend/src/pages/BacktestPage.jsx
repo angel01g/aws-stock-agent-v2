@@ -22,8 +22,8 @@ function daysBetween(a, b) {
 
 export default function BacktestPage() {
   const [selectedSymbols, setSelectedSymbols] = useState([SYMBOLS[0]]);
-  const [startDate, setStartDate] = useState("");
-  const [endDate, setEndDate] = useState("");
+  const [startDate, setStartDate] = useState(() => new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10)); const [timeframe, setTimeframe] = useState("1D"); const [activePreset, setActivePreset] = useState("1M");
+  const [endDate, setEndDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [overrides, setOverrides] = useState({});
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -50,7 +50,7 @@ export default function BacktestPage() {
       const resp = await fetch(`${API_ENDPOINT}/api/backtest`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ symbols: selectedSymbols, startDate, endDate, overrides }),
+        body: JSON.stringify({ symbols: selectedSymbols, startDate, endDate, timeframe, preset: activePreset, overrides }),
       });
       if (!resp.ok) {
         const body = await resp.json().catch(() => ({}));
@@ -73,7 +73,43 @@ export default function BacktestPage() {
         estimates may not reflect real costs.
       </div>
 
-      <h2 className="text-white text-xl font-semibold mb-4">Backtest</h2>
+              <div className="mb-4 p-3 rounded-lg bg-panel border border-border flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="text-[11px] uppercase tracking-wider text-neutral mb-1">Backtest Horizon</div>
+            <div className="flex flex-wrap gap-1.5">
+              {[{ l: "1W", d: 7 }, { l: "1M", d: 30 }, { l: "3M", d: 90 }, { l: "6M", d: 180 }, { l: "1Y", d: 365 }].map((p) => (
+                <button
+                  type="button"
+                  key={p.l}
+                  onClick={() => {
+                    setActivePreset(p.l);
+                    setEndDate(new Date().toISOString().slice(0, 10));
+                    setStartDate(new Date(Date.now() - p.d * 86400000).toISOString().slice(0, 10));
+                  }}
+                  className={`px-3 py-1 rounded text-xs font-bold border ${activePreset === p.l ? "bg-accent border-accent text-white" : "bg-surface border-border text-neutral hover:text-white"}`}
+                >
+                  {p.l}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div>
+            <div className="text-[11px] uppercase tracking-wider text-neutral mb-1">Candle Timing</div>
+            <div className="flex flex-wrap gap-1.5">
+              {["1m", "5m", "15m", "1H", "1D", "1W"].map((tf) => (
+                <button
+                  type="button"
+                  key={tf}
+                  onClick={() => setTimeframe(tf)}
+                  className={`px-2.5 py-1 rounded text-xs font-semibold border ${timeframe === tf ? "bg-bull/20 border-bull text-bull" : "bg-surface border-border text-neutral hover:text-white"}`}
+                >
+                  {tf}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+        <h2 className="text-white text-xl font-semibold mb-4">Backtest</h2>
 
       <form onSubmit={handleSubmit} className="bg-panel border border-border rounded-lg p-4 mb-4">
         <div className="mb-3">
@@ -184,3 +220,4 @@ export default function BacktestPage() {
     </div>
   );
 }
+
