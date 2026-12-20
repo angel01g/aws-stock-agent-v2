@@ -310,7 +310,7 @@ function CandlestickChartInner({ symbol, interval, signals = [] }) {
             color: isOpen ? "#34d399" : "#f87171"
           }}>
             <span>{isOpen ? `? ${mkt} MARKET OPEN — LIVE STREAMING` : `¦ ${mkt} MARKET CLOSED — FROZEN AT LAST OFFICIAL CLOSE (NO FAKE TICKS)`}</span>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: "8px", fontSize: "11px" }}>{!isOpen && (<button type="button" onClick={() => setReplayOn((v) => !v)} style={{ background: replayOn ? "#ef4444" : "#2563eb", color: "#fff", border: "none", borderRadius: "4px", padding: "3px 8px", fontWeight: 700, cursor: "pointer" }}>{replayOn ? "¦ Stop Replay" : "? Replay Last Session"}</button>)}<span>{isOpen ? "Real-Time Active" : "Opens Next Trading Session"}</span></span>
+            <span style={{ fontSize: "11px", opacity: 0.9 }}>{isOpen ? "Real-Time Active" : "Opens Next Trading Session"}</span>
           </div>
         );
       })()}
@@ -342,17 +342,12 @@ function getMarketSessionStatus(market) {
     : { open: false, text: "MARKET CLOSED (After-Hours Replay)" };
 }
 export default function CandlestickChart(props) {
-  const [replayOn, setReplayOn] = useState(false);
-  useEffect(() => {
-    if (typeof window !== "undefined") window.__replaySession = replayOn;
-  }, [replayOn]);
   return (
     <ChartErrorBoundary>
       <CandlestickChartInner {...props} />
     </ChartErrorBoundary>
   );
 }
-
 
 
 
