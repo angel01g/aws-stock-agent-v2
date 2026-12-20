@@ -129,7 +129,7 @@ function PositionRow({ position, allSymbols, onRemove, onQuickSell }) {
   );
 }
 
-export default function PnLPanel({
+export default function PnLPanel({ activeSymbol, onSelectSymbol }) {
   const [liveFxToInr, setLiveFxToInr] = useState({ INR: 1, USD: 92.40, GBP: 118.00, EUR: 98.58, JPY: 0.571, AUD: 59.66 });
   const [fxUpdatedAt, setFxUpdatedAt] = useState("Live Market Feed");
   useEffect(() => {
@@ -154,7 +154,7 @@ export default function PnLPanel({
     pullRates();
     const id = setInterval(pullRates, 30000);
     return () => { mounted = false; clearInterval(id); };
-  }, []); activeSymbol, onSelectSymbol }) {
+  }, []);
   const [customSymbols, setCustomSymbols] = useState(() => loadJson(CUSTOM_KEY, {}));
   const [hiddenSymbols, setHiddenSymbols] = useState(() => loadJson(HIDDEN_KEY, []));
   const allSymbols = { ...SYMBOL_INFO, ...customSymbols };
