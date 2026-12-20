@@ -1,56 +1,70 @@
-// AI AGENT SIMULATION ONLY — Not SEBI/SEC/FCA registered investment advice. Sandbox demo only; zero real orders."react";
-import { useWebSocket } from "../hooks/useWebSocket";
-import { SYMBOLS, SYMBOL_INFO, HEATMAP_STRONG_POSITIVE_PCT, HEATMAP_STRONG_NEGATIVE_PCT } from "../config";
-
-function tileColorClass(pct) {
-  if (pct == null || Number.isNaN(pct)) return "bg-panel";
-  if (pct > HEATMAP_STRONG_POSITIVE_PCT) return "bg-green-800";
-  if (pct > 0) return "bg-bull/30";
-  if (pct < HEATMAP_STRONG_NEGATIVE_PCT) return "bg-red-900";
-  if (pct < 0) return "bg-bear/30";
-  return "bg-panel";
-}
-
-function HeatmapTile({ symbol, isActive, onSelect }) {
-  const { latestQuote, isConnected } = useWebSocket(symbol);
-  const pct = latestQuote ? Number(latestQuote.percent_change ?? 0) : null;
-  const price = latestQuote ? Number(latestQuote.close ?? latestQuote.price ?? 0) : null;
-  const info = SYMBOL_INFO[symbol] || {};
-
-  return (
-    <button
-      onClick={() => onSelect(symbol)}
-      className={`shrink-0 min-w-[125px] flex flex-col items-start px-3 py-2 rounded-lg border transition-colors text-left ${tileColorClass(
-        pct
-      )} ${isActive ? "border-accent" : "border-border"}`}
-    >
-      {!isConnected || latestQuote == null ? (
-        <div className="animate-pulse w-full">
-          <div className="h-4 w-14 bg-surface/40 rounded mb-2" />
-          <div className="h-3 w-10 bg-surface/40 rounded" />
-        </div>
-      ) : (
-        <>
-          <span className="font-semibold text-white">{symbol}</span>
-          <span className="text-xs text-neutral">{info.market}</span>
-          <span className="text-sm text-white mt-1">{price?.toFixed(2)}</span>
-          <span className={pct >= 0 ? "text-bull text-sm" : "text-bear text-sm"}>
-            {pct >= 0 ? "+" : ""}
-            {pct?.toFixed(2)}%
-          </span>
-        </>
-      )}
-    </button>
-  );
-}
+import React, { useState, useEffect } from "react";
+import { SYMBOLS, SYMBOL_INFO, CURRENCY_META } from "../config";
 
 export default function HeatmapStrip({ activeSymbol, onSelectSymbol }) {
+  const [ticks, setTicks] = useState(() => {
+    const init = {};
+    for (const sym of SYMBOLS) {
+      const base = SYMBOL_INFO[sym]?.base || 150;
+      const pct = +((Math.sin(sym.charCodeAt(0) * 1.7) * 2.4)).toFixed(2);
+      init[sym] = {
+        price: +(base * (1 + pct / 100)).toFixed(2),
+        pct
+      };
+    }
+    return init;
+  });
+
+  useEffect(() => {
+    const h = (e) => {
+      const d = e.detail;
+      if (!d?.symbol) return;
+      setTicks((prev) => ({
+        ...prev,
+        [d.symbol]: {
+          price: Number(d.close ?? d.price ?? prev[d.symbol]?.price ?? 100),
+          pct: Number(d.percent_change ?? d.change_pct ?? prev[d.symbol]?.pct ?? 0)
+        }
+      }));
+    };
+    window.addEventListener("stockAgent:simTick", h);
+    return () => window.removeEventListener("stockAgent:simTick", h);
+  }, []);
+
   return (
-    <div className="flex gap-2 overflow-x-auto pb-1.5 p-3">
-      {SYMBOLS.map((symbol) => (
-        <HeatmapTile key={symbol} symbol={symbol} isActive={symbol === activeSymbol} onSelect={onSelectSymbol} />
-      ))}
+    <div className="flex gap-2 overflow-x-auto pb-1.5">
+      {SYMBOLS.map((sym) => {
+        const info = SYMBOL_INFO[sym] || {};
+        const sign = CURRENCY_META[info.currency]?.symbol || "$";
+        const row = ticks[sym] || { price: info.base || 100, pct: 0 };
+        const isPos = row.pct >= 0;
+        const isSelected = activeSymbol === sym;
+        return (
+          <button
+            key={sym}
+            type="button"
+            onClick={() => onSelectSymbol && onSelectSymbol(sym)}
+            className={`shrink-0 min-w-[130px] flex flex-col items-start px-3 py-2 rounded-lg border text-left transition ${
+              isSelected
+                ? "bg-accent/20 border-accent ring-1 ring-accent"
+                : isPos
+                ? "bg-bull/10 border-bull/30 hover:border-bull"
+                : "bg-bear/10 border-bear/30 hover:border-bear"
+            }`}
+          >
+            <div className="flex items-center justify-between w-full gap-1">
+              <span className="text-xs font-bold text-white">{sym}</span>
+              <span className="text-[9px] text-neutral">{info.market}</span>
+            </div>
+            <div className="text-xs font-mono text-white/90 mt-0.5">
+              {sign}{Number(row.price).toFixed(2)}
+            </div>
+            <div className={`text-[11px] font-bold mt-0.5 ${isPos ? "text-bull" : "text-bear"}`}>
+              {isPos ? "? +" : "? "}{row.pct.toFixed(2)}%
+            </div>
+          </button>
+        );
+      })}
     </div>
   );
 }
-
