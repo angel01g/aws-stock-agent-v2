@@ -297,6 +297,28 @@ function CandlestickChartInner({ symbol, interval, signals = [] }) {
   );
 }
 
+function getMarketSessionStatus(market) {
+  const now = new Date();
+  const utcDay = now.getUTCDay();
+  const utcMins = now.getUTCHours() * 60 + now.getUTCMinutes();
+  if (utcDay === 0 || utcDay === 6) return { open: false, text: "MARKET CLOSED (Weekend Replay)" };
+  const windows = {
+    NSE: [225, 600],
+    BSE: [225, 600],
+    TSE: [0, 360],
+    ASX: [0, 360],
+    LSE: [480, 990],
+    EURONEXT: [480, 990],
+    NYSE: [870, 1260],
+    NASDAQ: [870, 1260],
+    COMMODITY: [0, 1440]
+  };
+  const w = windows[market] || [870, 1260];
+  const isOpen = utcMins >= w[0] && utcMins <= w[1];
+  return isOpen
+    ? { open: true, text: "MARKET OPEN • LIVE" }
+    : { open: false, text: "MARKET CLOSED (After-Hours Replay)" };
+}
 export default function CandlestickChart(props) {
   return (
     <ChartErrorBoundary>
@@ -304,6 +326,7 @@ export default function CandlestickChart(props) {
     </ChartErrorBoundary>
   );
 }
+
 
 
 
