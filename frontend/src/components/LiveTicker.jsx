@@ -56,7 +56,7 @@ export default function LiveTicker({ activeSymbol, onSelectSymbol }) {
           align-items: center;
           gap: 24px;
           width: max-content;
-          animation: saTickerMarquee 45s linear infinite;
+          animation: saTickerMarquee 120s linear infinite;
         }
         .sa-ticker-track:hover {
           animation-play-state: paused;
