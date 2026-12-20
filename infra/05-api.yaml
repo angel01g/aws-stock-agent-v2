@@ -1,0 +1,625 @@
+# =============================================================================
+# PAPER TRADING ONLY. Not financial advice.
+# Trading involves risk of loss.
+# =============================================================================
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Stock Trading Platform - Layer 4: REST API
+  API Gateway REST API (v1, regional) fronting the quotes/signals/backtest
+  Lambdas. POST /backtest has NO authorizer yet - Cognito is added on this
+  same route in Layer 5 (infra/07-auth.yaml updates this template's
+  method AuthorizationType, it does not replace this file).
+
+  LAYER 5 UPDATE: added StockAgentAuthorizer (Cognito) and the
+  /orders, /orders/history, /orders/audit, /settings/kill-switch,
+  /settings/mode resources - all require the Cognito authorizer.
+  BacktestPostMethod's AuthorizationType stays NONE per the Layer 4
+  scope (not touched here; Layer 5's spec did not ask to gate it).
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: stock-agent
+  Stage:
+    Type: String
+    Default: dev
+  CloudFrontDomainName:
+    Type: String
+    Default: "*"
+    Description: >
+      CloudFront distribution domain (e.g. dXXXXXXXXXXXXX.cloudfront.net)
+      to allow via CORS. Defaults to "*" until the Layer 9 CloudFront
+      distribution exists and this parameter can be set to the real
+      domain - tighten this before going further than local development.
+  QuotesApiFunctionArn:
+    Type: String
+  QuotesApiFunctionName:
+    Type: String
+  SignalsApiFunctionArn:
+    Type: String
+  SignalsApiFunctionName:
+    Type: String
+  BacktestFunctionArn:
+    Type: String
+  BacktestFunctionName:
+    Type: String
+  OrderEngineFunctionArn:
+    Type: String
+  OrderEngineFunctionName:
+    Type: String
+  UserPoolArn:
+    Type: String
+    Description: Cognito User Pool ARN (from infra/07-auth.yaml output UserPoolArn).
+  LiveModeFunctionArn:
+    Type: String
+    Description: ARN of lambdas/live-mode (from infra/13-live-mode.yaml output LiveModeFunctionArn).
+  LiveModeFunctionName:
+    Type: String
+    Description: Name of lambdas/live-mode (from infra/13-live-mode.yaml output LiveModeFunctionName).
+  SettingsAutoExecutionFunctionArn:
+    Type: String
+    Description: ARN of lambdas/settings-auto-execution (from infra/13-live-mode.yaml output SettingsAutoExecutionFunctionArn).
+  SettingsAutoExecutionFunctionName:
+    Type: String
+    Description: Name of lambdas/settings-auto-execution (from infra/13-live-mode.yaml output SettingsAutoExecutionFunctionName).
+
+Resources:
+
+  ##########################################################################
+  # REST API (v1) - regional endpoint
+  ##########################################################################
+  RestApi:
+    Type: AWS::ApiGateway::RestApi
+    Properties:
+      Name: !Sub "${ProjectName}-${Stage}-rest-api"
+      EndpointConfiguration:
+        Types: [REGIONAL]
+
+  ##########################################################################
+  # /quotes
+  ##########################################################################
+  QuotesResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref RestApi
+      ParentId: !GetAtt RestApi.RootResourceId
+      PathPart: quotes
+
+  QuotesGetMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref RestApi
+      ResourceId: !Ref QuotesResource
+      HttpMethod: GET
+      AuthorizationType: NONE
+      RequestParameters:
+        method.request.querystring.symbol: true
+        method.request.querystring.interval: false
+        method.request.querystring.limit: false
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${QuotesApiFunctionArn}/invocations"
+
+  QuotesOptionsMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref RestApi
+      ResourceId: !Ref QuotesResource
+      HttpMethod: OPTIONS
+      AuthorizationType: NONE
+      Integration:
+        Type: MOCK
+        RequestTemplates:
+          application/json: '{"statusCode": 200}'
+        IntegrationResponses:
+          - StatusCode: "200"
+            ResponseParameters:
+              method.response.header.Access-Control-Allow-Origin: !Sub "'https://${CloudFrontDomainName}'"
+              method.response.header.Access-Control-Allow-Methods: "'GET,OPTIONS'"
+              method.response.header.Access-Control-Allow-Headers: "'Content-Type,Authorization'"
+      MethodResponses:
+        - StatusCode: "200"
+          ResponseParameters:
+            method.response.header.Access-Control-Allow-Origin: true
+            method.response.header.Access-Control-Allow-Methods: true
+            method.response.header.Access-Control-Allow-Headers: true
+
+  QuotesApiInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref QuotesApiFunctionName
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${RestApi}/*/*/quotes"
+
+  ##########################################################################
+  # /signals
+  ##########################################################################
+  SignalsResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref RestApi
+      ParentId: !GetAtt RestApi.RootResourceId
+      PathPart: signals
+
+  SignalsGetMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref RestApi
+      ResourceId: !Ref SignalsResource
+      HttpMethod: GET
+      AuthorizationType: NONE
+      RequestParameters:
+        method.request.querystring.symbol: true
+        method.request.querystring.limit: false
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${SignalsApiFunctionArn}/invocations"
+
+  SignalsOptionsMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref RestApi
+      ResourceId: !Ref SignalsResource
+      HttpMethod: OPTIONS
+      AuthorizationType: NONE
+      Integration:
+        Type: MOCK
+        RequestTemplates:
+          application/json: '{"statusCode": 200}'
+        IntegrationResponses:
+          - StatusCode: "200"
+            ResponseParameters:
+              method.response.header.Access-Control-Allow-Origin: !Sub "'https://${CloudFrontDomainName}'"
+              method.response.header.Access-Control-Allow-Methods: "'GET,OPTIONS'"
+              method.response.header.Access-Control-Allow-Headers: "'Content-Type,Authorization'"
+      MethodResponses:
+        - StatusCode: "200"
+          ResponseParameters:
+            method.response.header.Access-Control-Allow-Origin: true
+            method.response.header.Access-Control-Allow-Methods: true
+            method.response.header.Access-Control-Allow-Headers: true
+
+  SignalsApiInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref SignalsApiFunctionName
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${RestApi}/*/*/signals"
+
+  ##########################################################################
+  # /backtest
+  # AuthorizationType: NONE for now - Layer 5 adds a Cognito authorizer
+  # to this exact method (see infra/07-auth.yaml comments when that
+  # layer is built). Do not add auth logic here prematurely.
+  ##########################################################################
+  BacktestResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref RestApi
+      ParentId: !GetAtt RestApi.RootResourceId
+      PathPart: backtest
+
+  BacktestPostMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref RestApi
+      ResourceId: !Ref BacktestResource
+      HttpMethod: POST
+      AuthorizationType: NONE # Layer 5 TODO: switch to COGNITO_USER_POOLS
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${BacktestFunctionArn}/invocations"
+
+  BacktestOptionsMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref RestApi
+      ResourceId: !Ref BacktestResource
+      HttpMethod: OPTIONS
+      AuthorizationType: NONE
+      Integration:
+        Type: MOCK
+        RequestTemplates:
+          application/json: '{"statusCode": 200}'
+        IntegrationResponses:
+          - StatusCode: "200"
+            ResponseParameters:
+              method.response.header.Access-Control-Allow-Origin: !Sub "'https://${CloudFrontDomainName}'"
+              method.response.header.Access-Control-Allow-Methods: "'POST,OPTIONS'"
+              method.response.header.Access-Control-Allow-Headers: "'Content-Type,Authorization'"
+      MethodResponses:
+        - StatusCode: "200"
+          ResponseParameters:
+            method.response.header.Access-Control-Allow-Origin: true
+            method.response.header.Access-Control-Allow-Methods: true
+            method.response.header.Access-Control-Allow-Headers: true
+
+  BacktestApiInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref BacktestFunctionName
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${RestApi}/*/*/backtest"
+
+  ##########################################################################
+  # LAYER 5: Cognito authorizer
+  ##########################################################################
+  StockAgentAuthorizer:
+    Type: AWS::ApiGateway::Authorizer
+    Properties:
+      Name: StockAgentAuthorizer
+      Type: COGNITO_USER_POOLS
+      RestApiId: !Ref RestApi
+      ProviderARNs:
+        - !Ref UserPoolArn
+      IdentitySource: method.request.header.Authorization
+
+  ##########################################################################
+  # /orders (POST, Cognito required)
+  ##########################################################################
+  OrdersResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref RestApi
+      ParentId: !GetAtt RestApi.RootResourceId
+      PathPart: orders
+
+  OrdersPostMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref RestApi
+      ResourceId: !Ref OrdersResource
+      HttpMethod: POST
+      AuthorizationType: COGNITO_USER_POOLS
+      AuthorizerId: !Ref StockAgentAuthorizer
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${OrderEngineFunctionArn}/invocations"
+
+  OrdersOptionsMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref RestApi
+      ResourceId: !Ref OrdersResource
+      HttpMethod: OPTIONS
+      AuthorizationType: NONE
+      Integration:
+        Type: MOCK
+        RequestTemplates:
+          application/json: '{"statusCode": 200}'
+        IntegrationResponses:
+          - StatusCode: "200"
+            ResponseParameters:
+              method.response.header.Access-Control-Allow-Origin: !Sub "'https://${CloudFrontDomainName}'"
+              method.response.header.Access-Control-Allow-Methods: "'POST,OPTIONS'"
+              method.response.header.Access-Control-Allow-Headers: "'Content-Type,Authorization'"
+      MethodResponses:
+        - StatusCode: "200"
+          ResponseParameters:
+            method.response.header.Access-Control-Allow-Origin: true
+            method.response.header.Access-Control-Allow-Methods: true
+            method.response.header.Access-Control-Allow-Headers: true
+
+  OrdersApiInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref OrderEngineFunctionName
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${RestApi}/*/*/orders"
+
+  ##########################################################################
+  # /orders/history (GET, Cognito required - trader or admin, checked by
+  # the Lambda itself; API Gateway authorizer only confirms authentication)
+  ##########################################################################
+  OrdersHistoryResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref RestApi
+      ParentId: !Ref OrdersResource
+      PathPart: history
+
+  OrdersHistoryGetMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref RestApi
+      ResourceId: !Ref OrdersHistoryResource
+      HttpMethod: GET
+      AuthorizationType: COGNITO_USER_POOLS
+      AuthorizerId: !Ref StockAgentAuthorizer
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${OrderEngineFunctionArn}/invocations"
+
+  OrdersHistoryInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref OrderEngineFunctionName
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${RestApi}/*/*/orders/history"
+
+  ##########################################################################
+  # /orders/audit (GET, Cognito required - admin-only check happens
+  # INSIDE the Lambda; the authorizer here only proves authentication,
+  # not the admin group membership)
+  ##########################################################################
+  OrdersAuditResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref RestApi
+      ParentId: !Ref OrdersResource
+      PathPart: audit
+
+  OrdersAuditGetMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref RestApi
+      ResourceId: !Ref OrdersAuditResource
+      HttpMethod: GET
+      AuthorizationType: COGNITO_USER_POOLS
+      AuthorizerId: !Ref StockAgentAuthorizer
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${OrderEngineFunctionArn}/invocations"
+
+  OrdersAuditInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref OrderEngineFunctionName
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${RestApi}/*/*/orders/audit"
+
+  ##########################################################################
+  # /settings/kill-switch (POST, Cognito required)
+  ##########################################################################
+  SettingsResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref RestApi
+      ParentId: !GetAtt RestApi.RootResourceId
+      PathPart: settings
+
+  SettingsKillSwitchResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref RestApi
+      ParentId: !Ref SettingsResource
+      PathPart: kill-switch
+
+  SettingsKillSwitchPostMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref RestApi
+      ResourceId: !Ref SettingsKillSwitchResource
+      HttpMethod: POST
+      AuthorizationType: COGNITO_USER_POOLS
+      AuthorizerId: !Ref StockAgentAuthorizer
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${OrderEngineFunctionArn}/invocations"
+
+  SettingsKillSwitchInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref OrderEngineFunctionName
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${RestApi}/*/*/settings/kill-switch"
+
+  ##########################################################################
+  # /settings/mode (POST, Cognito required - admin-only check happens
+  # INSIDE the Lambda)
+  ##########################################################################
+  SettingsModeResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref RestApi
+      ParentId: !Ref SettingsResource
+      PathPart: mode
+
+  SettingsModePostMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref RestApi
+      ResourceId: !Ref SettingsModeResource
+      HttpMethod: POST
+      AuthorizationType: COGNITO_USER_POOLS
+      AuthorizerId: !Ref StockAgentAuthorizer
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        # FIX: this previously pointed at OrderEngineFunctionArn, but
+        # the real handler for mode switching is lambdas/live-mode
+        # (built in Layer 8) - OrderEngineFunctionArn has no code path
+        # for this route at all. Fixed to point at LiveModeFunctionArn.
+        Uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${LiveModeFunctionArn}/invocations"
+
+  SettingsModeInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref LiveModeFunctionName
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${RestApi}/*/*/settings/mode"
+
+  # GET /settings/mode - unauthenticated read, used by ModeBanner.jsx
+  # and LiveModeSwitch.jsx to display current mode. This route did not
+  # exist before this fix - only the POST (admin, write) route did.
+  SettingsModeGetMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref RestApi
+      ResourceId: !Ref SettingsModeResource
+      HttpMethod: GET
+      AuthorizationType: NONE
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${LiveModeFunctionArn}/invocations"
+
+  SettingsModeGetInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref LiveModeFunctionName
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${RestApi}/*/*/settings/mode"
+
+  ##########################################################################
+  # /settings/auto-execution (GET: any authenticated user; POST: admin
+  # only, enforced inside the Lambda). New in the post-Layer-8 review
+  # fixes - previously this route had no backend at all.
+  ##########################################################################
+  SettingsAutoExecutionResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref RestApi
+      ParentId: !Ref SettingsResource
+      PathPart: auto-execution
+
+  SettingsAutoExecutionGetMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref RestApi
+      ResourceId: !Ref SettingsAutoExecutionResource
+      HttpMethod: GET
+      AuthorizationType: COGNITO_USER_POOLS
+      AuthorizerId: !Ref StockAgentAuthorizer
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${SettingsAutoExecutionFunctionArn}/invocations"
+
+  SettingsAutoExecutionPostMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref RestApi
+      ResourceId: !Ref SettingsAutoExecutionResource
+      HttpMethod: POST
+      AuthorizationType: COGNITO_USER_POOLS
+      AuthorizerId: !Ref StockAgentAuthorizer
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${SettingsAutoExecutionFunctionArn}/invocations"
+
+  SettingsAutoExecutionInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref SettingsAutoExecutionFunctionName
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${RestApi}/*/*/settings/auto-execution"
+
+  ##########################################################################
+  # CloudWatch access log group
+  ##########################################################################
+  ApiAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/apigateway/${ProjectName}-${Stage}-rest-api"
+      RetentionInDays: 30
+
+  ##########################################################################
+  # Deployment + Stage (prod), with throttling + access logging
+  ##########################################################################
+  ApiDeployment:
+    Type: AWS::ApiGateway::Deployment
+    DependsOn:
+      - QuotesGetMethod
+      - QuotesOptionsMethod
+      - SignalsGetMethod
+      - SignalsOptionsMethod
+      - BacktestPostMethod
+      - BacktestOptionsMethod
+      - OrdersPostMethod
+      - OrdersOptionsMethod
+      - OrdersHistoryGetMethod
+      - OrdersAuditGetMethod
+      - SettingsKillSwitchPostMethod
+      - SettingsModePostMethod
+      - SettingsModeGetMethod
+      - SettingsAutoExecutionGetMethod
+      - SettingsAutoExecutionPostMethod
+    Properties:
+      RestApiId: !Ref RestApi
+
+  ApiStage:
+    Type: AWS::ApiGateway::Stage
+    Properties:
+      RestApiId: !Ref RestApi
+      DeploymentId: !Ref ApiDeployment
+      StageName: prod
+      AccessLogSetting:
+        DestinationArn: !GetAtt ApiAccessLogGroup.Arn
+        Format: >-
+          {"requestId":"$context.requestId","ip":"$context.identity.sourceIp","requestTime":"$context.requestTime","httpMethod":"$context.httpMethod","resourcePath":"$context.resourcePath","status":"$context.status","responseLength":"$context.responseLength"}
+      MethodSettings:
+        - ResourcePath: "/*"
+          HttpMethod: "*"
+          ThrottlingRateLimit: 100
+          ThrottlingBurstLimit: 200
+          LoggingLevel: INFO
+          MetricsEnabled: true
+        # Tighter throttling on order-related routes per Layer 5 spec -
+        # these override the global "/*" setting above for their exact
+        # resource paths (API Gateway applies the most specific
+        # ResourcePath+HttpMethod match).
+        - ResourcePath: "/orders"
+          HttpMethod: POST
+          ThrottlingRateLimit: 50
+          ThrottlingBurstLimit: 100
+          LoggingLevel: INFO
+          MetricsEnabled: true
+        - ResourcePath: "/orders/history"
+          HttpMethod: GET
+          ThrottlingRateLimit: 50
+          ThrottlingBurstLimit: 100
+          LoggingLevel: INFO
+          MetricsEnabled: true
+        - ResourcePath: "/orders/audit"
+          HttpMethod: GET
+          ThrottlingRateLimit: 50
+          ThrottlingBurstLimit: 100
+          LoggingLevel: INFO
+          MetricsEnabled: true
+        - ResourcePath: "/settings/kill-switch"
+          HttpMethod: POST
+          ThrottlingRateLimit: 50
+          ThrottlingBurstLimit: 100
+          LoggingLevel: INFO
+          MetricsEnabled: true
+        - ResourcePath: "/settings/mode"
+          HttpMethod: POST
+          ThrottlingRateLimit: 50
+          ThrottlingBurstLimit: 100
+          LoggingLevel: INFO
+          MetricsEnabled: true
+
+Outputs:
+  RestApiId:
+    Value: !Ref RestApi
+  RestApiUrl:
+    Value: !Sub "https://${RestApi}.execute-api.${AWS::Region}.amazonaws.com/prod"
+    Export: { Name: !Sub "${ProjectName}-${Stage}-RestApiUrl" }
+  RestApiRootResourceId:
+    Value: !GetAtt RestApi.RootResourceId
+    Export: { Name: !Sub "${ProjectName}-${Stage}-RestApiRootResourceId" }
+  BacktestResourceId:
+    Value: !Ref BacktestResource
+    Export: { Name: !Sub "${ProjectName}-${Stage}-BacktestResourceId" }
+  OrdersResourceId:
+    Value: !Ref OrdersResource
+    Export: { Name: !Sub "${ProjectName}-${Stage}-OrdersResourceId" }

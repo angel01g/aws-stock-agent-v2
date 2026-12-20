@@ -1,0 +1,276 @@
+# =============================================================================
+# PAPER TRADING ONLY. Not financial advice.
+# Trading involves risk of loss.
+# =============================================================================
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Stock Trading Platform - Layer 4: Backtester infrastructure
+  S3 (historical Parquet + Athena query results), Glue database/table
+  catalog over that Parquet, an Athena workgroup with a per-query data
+  scan cap, a DynamoDB results table, and the Backtest Lambda's
+  least-privilege role.
+
+  ⚠️ NAMING COLLISION FLAG: 01-storage.yaml (Layer 1) ALREADY defines a
+  bucket also called "HistoricalDataBucket" and exports
+  "${ProjectName}-${Stage}-HistoricalDataBucketName" - but that bucket
+  stores unversioned JSON per-quote archives written by
+  quote_processor.py (Layer 2), NOT the Parquet OHLCV time series this
+  backtest pipeline needs. This template defines its OWN,
+  DIFFERENTLY-CONFIGURED bucket (versioned, Parquet-oriented lifecycle)
+  and exports it under a different name (...HistoricalDataBucketNameV2)
+  to avoid a CloudFormation export collision. You now have TWO buckets
+  named "historical data" serving two different pipelines - this is a
+  genuine design smell worth resolving (likely: rename one, or
+  consolidate quote_processor.py to also write Parquet here) before
+  Layer 9's final deploy pass, not papering over it silently.
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: stock-agent
+  Stage:
+    Type: String
+    Default: dev
+
+Resources:
+
+  ##########################################################################
+  # S3: historical OHLCV Parquet (written by scripts/load_historical_data.py)
+  ##########################################################################
+  HistoricalDataBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      # NOTE: deliberately suffixed "-v2" to avoid an actual S3 bucket
+      # name collision with 01-storage.yaml's same-named
+      # "${ProjectName}-${Stage}-historical-${AWS::AccountId}" bucket -
+      # S3 bucket names are globally unique; both stacks cannot create
+      # the same name. See the naming-collision comment above.
+      BucketName: !Sub "${ProjectName}-${Stage}-historical-v2-${AWS::AccountId}"
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: TransitionOldData
+            Status: Enabled
+            Transitions:
+              - TransitionInDays: 90
+                StorageClass: STANDARD_IA
+      Tags:
+        - Key: Project
+          Value: StockAgent
+
+  ##########################################################################
+  # S3: Athena query results (short-lived - 7 day expiry)
+  ##########################################################################
+  AthenaResultsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "${ProjectName}-${Stage}-athena-results-${AWS::AccountId}"
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireResults
+            Status: Enabled
+            ExpirationInDays: 7
+      Tags:
+        - Key: Project
+          Value: StockAgent
+
+  ##########################################################################
+  # GLUE: database + table catalog over the Parquet OHLCV data
+  ##########################################################################
+  HistoricalGlueDatabase:
+    Type: AWS::Glue::Database
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseInput:
+        Name: stock_agent_historical
+
+  OhlcvGlueTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref HistoricalGlueDatabase
+      TableInput:
+        Name: ohlcv
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          classification: parquet
+          has_encrypted_data: "false"
+        PartitionKeys:
+          - Name: symbol
+            Type: string
+          - Name: date
+            Type: string
+        StorageDescriptor:
+          Location: !Sub "s3://${HistoricalDataBucket}/ohlcv/"
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - Name: timestamp
+              Type: bigint
+            - Name: open
+              Type: double
+            - Name: high
+              Type: double
+            - Name: low
+              Type: double
+            - Name: close
+              Type: double
+            - Name: volume
+              Type: bigint
+
+  ##########################################################################
+  # ATHENA: workgroup with enforced config + per-query data scan cap
+  ##########################################################################
+  BacktestAthenaWorkgroup:
+    Type: AWS::Athena::WorkGroup
+    Properties:
+      Name: stock-agent-backtest
+      WorkGroupConfiguration:
+        EnforceWorkGroupConfiguration: true
+        BytesScannedCutoffPerQuery: 1073741824 # 1 GB
+        ResultConfiguration:
+          OutputLocation: !Sub "s3://${AthenaResultsBucket}/"
+        PublishCloudWatchMetricsEnabled: true
+
+  ##########################################################################
+  # DYNAMODB: BacktestResultsTable
+  ##########################################################################
+  BacktestResultsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${ProjectName}-${Stage}-BacktestResults"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: runId
+          AttributeType: S
+        - AttributeName: symbol
+          AttributeType: S
+      KeySchema:
+        - AttributeName: runId
+          KeyType: HASH
+        - AttributeName: symbol
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: expiry
+        Enabled: true
+      SSESpecification:
+        SSEEnabled: true
+      Tags:
+        - Key: Project
+          Value: StockAgent
+
+  ##########################################################################
+  # IAM: BacktestRole - least privilege, no wildcards
+  ##########################################################################
+  BacktestRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ProjectName}-${Stage}-backtest-role"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: HistoricalBucketReadOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                Resource: !Sub "arn:aws:s3:::${HistoricalDataBucket}/*"
+              - Effect: Allow
+                Action:
+                  - s3:GetBucketLocation
+                  - s3:ListBucket
+                Resource: !GetAtt HistoricalDataBucket.Arn
+        - PolicyName: AthenaResultsBucketWriteOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:PutObject
+                  - s3:GetBucketLocation
+                Resource:
+                  - !Sub "arn:aws:s3:::${AthenaResultsBucket}"
+                  - !Sub "arn:aws:s3:::${AthenaResultsBucket}/*"
+        - PolicyName: AthenaQueryOnWorkgroupOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - athena:StartQueryExecution
+                  - athena:GetQueryExecution
+                  - athena:GetQueryResults
+                Resource:
+                  - !Sub "arn:aws:athena:${AWS::Region}:${AWS::AccountId}:workgroup/${BacktestAthenaWorkgroup}"
+        - PolicyName: GlueCatalogReadOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - glue:GetTable
+                  - glue:GetDatabase
+                  - glue:GetPartitions
+                Resource:
+                  - !Sub "arn:aws:glue:${AWS::Region}:${AWS::AccountId}:catalog"
+                  - !Sub "arn:aws:glue:${AWS::Region}:${AWS::AccountId}:database/${HistoricalGlueDatabase}"
+                  - !Sub "arn:aws:glue:${AWS::Region}:${AWS::AccountId}:table/${HistoricalGlueDatabase}/ohlcv"
+        - PolicyName: BacktestResultsReadWrite
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                  - dynamodb:Query
+                Resource: !GetAtt BacktestResultsTable.Arn
+
+Outputs:
+  HistoricalDataBucketName:
+    Value: !Ref HistoricalDataBucket
+    Export: { Name: !Sub "${ProjectName}-${Stage}-HistoricalDataBucketNameV2" }
+  AthenaResultsBucketName:
+    Value: !Ref AthenaResultsBucket
+    Export: { Name: !Sub "${ProjectName}-${Stage}-AthenaResultsBucketName" }
+  GlueDatabaseName:
+    Value: !Ref HistoricalGlueDatabase
+    Export: { Name: !Sub "${ProjectName}-${Stage}-GlueDatabaseName" }
+  AthenaWorkgroupName:
+    Value: !Ref BacktestAthenaWorkgroup
+    Export: { Name: !Sub "${ProjectName}-${Stage}-AthenaWorkgroupName" }
+  BacktestResultsTableName:
+    Value: !Ref BacktestResultsTable
+    Export: { Name: !Sub "${ProjectName}-${Stage}-BacktestResultsTableName" }
+  BacktestRoleArn:
+    Value: !GetAtt BacktestRole.Arn
+    Export: { Name: !Sub "${ProjectName}-${Stage}-BacktestRoleArn" }

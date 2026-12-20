@@ -1,0 +1,337 @@
+# =============================================================================
+# PAPER TRADING ONLY until LIVE mode is explicitly enabled.
+# Not financial advice. Trading involves risk of loss.
+# Kill switch and duplicate order filter are always enforced.
+# =============================================================================
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Stock Trading Platform - Layer 1: IAM Roles
+  Least-privilege execution role per Lambda. No wildcard resource
+  permissions anywhere. This file is extended in later layers with one
+  role per additional Lambda (pattern-scanner, signal-engine, order-engine,
+  bedrock-action, backtest) - added incrementally, never widened.
+
+  DEPLOY ORDER NOTE (Layer 2): PatternScannerRole and SignalEngineRole
+  below reference DLQ ARNs exported by 04-sns-ses.yaml
+  (PatternScannerDlqArn, SignalEngineDlqArn). Deploy 04-sns-ses.yaml
+  BEFORE this file when (re)deploying Layer 2, even though its number is
+  higher - CloudFormation Fn::ImportValue requires the exporting stack to
+  exist first. The deploy script enforces this order.
+
+  LAYER 9 FIX: ProcessorLambdaRole's WebSocketManageConnections policy
+  below used to have a genuinely wildcard Resource
+  ("*/*/POST/@connections/*") because no real WebSocket API ID existed
+  anywhere in this project to scope it to (see
+  infra/18-websocket-api.yaml, new in this same fix, for the real API).
+  This file is deployed too early in the chain to import that API's ID
+  directly without creating a circular dependency (18 needs exports
+  from 01/02 themselves). Resolved the SAME way 04-sns-ses.yaml already
+  resolves its own analogous SignalEngineLambdaRoleArn chicken-and-egg
+  problem: an optional WebSocketApiId parameter (blank by default),
+  with a Condition choosing the wildcard on first deploy (when the
+  WebSocket API doesn't exist yet) and the real scoped ARN on redeploy
+  once it does. Tighten this by redeploying this stack with
+  WebSocketApiId set to infra/18-websocket-api.yaml's real
+  WebSocketApiId output AFTER that stack exists - same two-pass pattern
+  already used for 04-sns-ses.yaml.
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: stock-agent
+  Stage:
+    Type: String
+    Default: dev
+  TwelveDataSecretArn:
+    Type: String
+    Description: ARN of the Secrets Manager secret holding the Twelve Data API key.
+  WebSocketApiId:
+    Type: String
+    Default: ""
+    Description: >
+      Real API ID from infra/18-websocket-api.yaml's WebSocketApiId
+      output. Leave blank on first deploy (before that stack exists) -
+      ProcessorLambdaRole falls back to a wildcard execute-api
+      resource until this is set. Redeploy this stack with the real
+      value once infra/18-websocket-api.yaml is deployed to tighten it.
+
+Conditions:
+  HasWebSocketApiId: !Not [!Equals [!Ref WebSocketApiId, ""]]
+
+Resources:
+
+  ##########################################################################
+  # Role: Fetcher Lambda
+  # IAM: Kinesis PutRecord, Secrets Manager GetSecretValue (Twelve Data only)
+  ##########################################################################
+  FetcherLambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ProjectName}-${Stage}-fetcher-role"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: KinesisPutOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - kinesis:PutRecord
+                  - kinesis:PutRecords
+                Resource:
+                  Fn::ImportValue: !Sub "${ProjectName}-${Stage}-StockPriceStreamArn"
+        - PolicyName: TwelveDataSecretReadOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - secretsmanager:GetSecretValue
+                Resource:
+                  - !Ref TwelveDataSecretArn
+
+  ##########################################################################
+  # Role: Processor Lambda
+  # IAM: Kinesis GetRecords, DynamoDB PutItem (StockQuotes only),
+  #      execute-api (WebSocket push)
+  ##########################################################################
+  ProcessorLambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ProjectName}-${Stage}-processor-role"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: KinesisConsumeOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - kinesis:GetRecords
+                  - kinesis:GetShardIterator
+                  - kinesis:DescribeStream
+                  - kinesis:DescribeStreamSummary
+                  - kinesis:ListShards
+                  - kinesis:ListStreams
+                Resource:
+                  Fn::ImportValue: !Sub "${ProjectName}-${Stage}-StockPriceStreamArn"
+        - PolicyName: StockQuotesWriteOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                Resource:
+                  Fn::ImportValue: !Sub "${ProjectName}-${Stage}-StockQuotesTableArn"
+        - PolicyName: WsConnectionsReadOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:Scan
+                  - dynamodb:Query
+                Resource:
+                  Fn::ImportValue: !Sub "${ProjectName}-${Stage}-WsConnectionsTableArn"
+              - Effect: Allow
+                Action:
+                  - dynamodb:DeleteItem
+                Resource:
+                  Fn::ImportValue: !Sub "${ProjectName}-${Stage}-WsConnectionsTableArn"
+                # DeleteItem is scoped to WsConnections ONLY (to prune stale
+                # connections on GoneException) - never granted on
+                # AuditLog, Orders, or any other table.
+        - PolicyName: WebSocketManageConnections
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - execute-api:ManageConnections
+                Resource:
+                  - !If
+                    - HasWebSocketApiId
+                    - !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${WebSocketApiId}/*/POST/@connections/*"
+                    - !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:*/*/POST/@connections/*"
+                    # Wildcard ONLY until WebSocketApiId is supplied on
+                    # a redeploy (see this file's header and
+                    # infra/18-websocket-api.yaml) - scoped to the real
+                    # API ID from that point on, stage/connection-id
+                    # still wildcarded ("*/POST/@connections/*") since
+                    # those vary per call and per connection by design.
+
+  ##########################################################################
+  # Role: Pattern Scanner Lambda
+  # IAM: dynamodb:Query/GetItem on StockQuotes (read-only), PutItem on
+  #      Patterns (write-only). NO invoke permissions anywhere - the
+  #      scanner never calls another Lambda; Signal Engine is triggered
+  #      by the Patterns table's own DynamoDB Stream, not by this role.
+  ##########################################################################
+  PatternScannerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ProjectName}-${Stage}-pattern-scanner-role"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: CloudWatchLogsOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource:
+                  - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ProjectName}-${Stage}-pattern-scanner*"
+        - PolicyName: StockQuotesReadOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:Query
+                  - dynamodb:GetItem
+                Resource:
+                  Fn::ImportValue: !Sub "${ProjectName}-${Stage}-StockQuotesTableArn"
+        - PolicyName: PatternsWriteOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                Resource:
+                  Fn::ImportValue: !Sub "${ProjectName}-${Stage}-PatternsTableArn"
+        - PolicyName: DLQSendOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - sqs:SendMessage
+                Resource:
+                  Fn::ImportValue: !Sub "${ProjectName}-${Stage}-PatternScannerDlqArn"
+
+  ##########################################################################
+  # Role: Signal Engine Lambda
+  # IAM: consume PatternsTable's DynamoDB Stream only, PutItem on Signals
+  #      only, Query on Patterns (to re-read context if needed),
+  #      bedrock:InvokeModel scoped to the Claude 3 Haiku model ARN only
+  #      (no wildcard), sns:Publish scoped to the SignalAlertsTopic ARN
+  #      only. Explicitly NO Orders table access and NO Secrets Manager
+  #      access of any kind.
+  ##########################################################################
+  SignalEngineRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ProjectName}-${Stage}-signal-engine-role"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: CloudWatchLogsOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource:
+                  - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ProjectName}-${Stage}-signal-engine*"
+        - PolicyName: PatternsStreamConsumeOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetRecords
+                  - dynamodb:GetShardIterator
+                  - dynamodb:DescribeStream
+                  - dynamodb:ListStreams
+                Resource:
+                  Fn::ImportValue: !Sub "${ProjectName}-${Stage}-PatternsTableStreamArn"
+              - Effect: Allow
+                Action:
+                  - dynamodb:Query
+                Resource:
+                  Fn::ImportValue: !Sub "${ProjectName}-${Stage}-PatternsTableArn"
+        - PolicyName: SignalsWriteOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                Resource:
+                  Fn::ImportValue: !Sub "${ProjectName}-${Stage}-SignalsTableArn"
+        - PolicyName: BedrockHaikuInvokeOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - bedrock:InvokeModel
+                Resource:
+                  - !Sub "arn:aws:bedrock:${AWS::Region}::foundation-model/anthropic.claude-3-haiku-20240307-v1:0"
+        - PolicyName: SnsPublishOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - sns:Publish
+                Resource:
+                  Fn::ImportValue: !Sub "${ProjectName}-${Stage}-SignalAlertsTopicArn"
+        - PolicyName: DLQSendOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - sqs:SendMessage
+                Resource:
+                  Fn::ImportValue: !Sub "${ProjectName}-${Stage}-SignalEngineDlqArn"
+
+Outputs:
+  FetcherLambdaRoleArn:
+    Value: !GetAtt FetcherLambdaRole.Arn
+    Export: { Name: !Sub "${ProjectName}-${Stage}-FetcherLambdaRoleArn" }
+  ProcessorLambdaRoleArn:
+    Value: !GetAtt ProcessorLambdaRole.Arn
+    Export: { Name: !Sub "${ProjectName}-${Stage}-ProcessorLambdaRoleArn" }
+  PatternScannerRoleArn:
+    Value: !GetAtt PatternScannerRole.Arn
+    Export: { Name: !Sub "${ProjectName}-${Stage}-PatternScannerRoleArn" }
+  SignalEngineRoleArn:
+    Value: !GetAtt SignalEngineRole.Arn
+    Export: { Name: !Sub "${ProjectName}-${Stage}-SignalEngineRoleArn" }

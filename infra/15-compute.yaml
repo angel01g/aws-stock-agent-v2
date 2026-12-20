@@ -1,0 +1,342 @@
+# =============================================================================
+# PAPER TRADING ONLY until LIVE is explicitly enabled.
+# Not financial advice. Trading involves risk of loss.
+# Kill switch and duplicate-order filter are always enforced.
+# =============================================================================
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Stock Trading Platform - Layer 9 fix: compute resources for
+  quotes-api, signals-api, pattern-scanner, and backtest.
+
+  This closes the gap flagged repeatedly since Layer 5
+  (infra/09-order-iam.yaml's header comment) and again in Layer 8
+  (infra/13-live-mode.yaml's header comment): none of these four
+  Lambdas had an AWS::Lambda::Function CloudFormation resource
+  anywhere in the project, despite their handler code existing since
+  Layer 4 and their API Gateway/EventBridge wiring already expecting
+  their function ARN/Name as parameters.
+
+  order-engine's own Function resource is NOT here - it is added to
+  infra/09-order-iam.yaml instead (an edit to that existing file),
+  because OrderEngineRole already exists there with the exact secret
+  access (Alpaca + ICICI, GetSecretValue only) this task requires, and
+  creating a second role here would conflict with it on deploy. See
+  09-order-iam.yaml's updated header comment.
+
+  IAM REUSE, not duplication:
+    - pattern-scanner reuses PatternScannerRole (infra/02-iam-roles.yaml,
+      Layer 2) - that role already grants exactly what
+      lambdas/pattern-scanner/handler.py needs (StockQuotes read,
+      Patterns write, DLQ send) and already has a CloudWatch Logs
+      policy scoped to /aws/lambda/${ProjectName}-${Stage}-pattern-scanner*,
+      which matches this file's function name. Creating a second IAM
+      role for pattern-scanner here would be a real duplicate, not
+      "one role each" - the existing role already IS pattern-scanner's
+      one role.
+    - backtest reuses BacktestRole (infra/06-backtest.yaml, Layer 4) -
+      same reasoning: it already grants Athena/Glue/S3/DynamoDB access
+      scoped exactly to what lambdas/backtest/handler.py needs.
+    - quotes-api and signals-api have NO pre-existing role anywhere -
+      both are genuinely new in this file.
+
+  LEAST PRIVILEGE:
+    - No "*" action or resource anywhere below except the one
+      documented, unavoidable AWS limitation (logs:CreateLogGroup
+      cannot be resource-scoped - same exception used consistently
+      elsewhere in this project, e.g. infra/09-order-iam.yaml).
+    - No DeleteItem anywhere in this file.
+    - No PutSecretValue anywhere in this file (quotes-api/signals-api/
+      pattern-scanner/backtest touch no secrets at all).
+    - Env vars are table names only (plus Athena/Glue/S3 identifiers
+      backtest's handler.py already reads via os.environ) - no secret
+      ARNs are passed to any of these four functions, since none of
+      their handlers read a secret.
+
+  LAYER ATTACHMENT:
+    - pattern-scanner and backtest both `from trading_core import ...`
+      (confirmed by reading their handler.py source) - both get the
+      TradingCoreLayer attached.
+    - quotes-api and signals-api import nothing from trading_core -
+      confirmed by reading their handler.py source - so neither gets
+      that layer attached. Attaching an unused layer would not be
+      wrong, exactly, but it's not what "attach where imported" asked
+      for, and it would silently grow their deployment package for no
+      reason.
+    - breeze-connect layer is attached to order-engine ONLY, per
+      instruction - see infra/09-order-iam.yaml's edit. None of the
+      four functions in this file import breeze_connect.
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: stock-agent
+  Stage:
+    Type: String
+    Default: dev
+  LambdaCodeBucket:
+    Type: String
+  LambdaCodeKeyPrefix:
+    Type: String
+    Default: lambda-code/
+  CorsAllowOrigin:
+    Type: String
+    Default: "*"
+    Description: >
+      Same CloudFront-domain-or-"*" caveat as infra/05-api.yaml's
+      CloudFrontDomainName parameter - tighten once a real frontend
+      domain exists.
+
+Resources:
+
+  ##########################################################################
+  # LAMBDA: quotes-api (GET /quotes) - NEW role, NEW function
+  # Handler env vars confirmed by reading lambdas/quotes-api/handler.py:
+  # STOCK_QUOTES_TABLE, ALLOWED_SYMBOLS, CORS_ALLOW_ORIGIN.
+  ##########################################################################
+  QuotesApiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ProjectName}-${Stage}-quotes-api-role"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: CloudWatchLogsAccess
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogGroup]
+                Resource: "*"
+                # AWS limitation, not a shortcut - see this project's
+                # other roles for the same documented exception.
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource:
+                  - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ProjectName}-${Stage}-quotes-api*"
+        - PolicyName: StockQuotesReadOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:Query
+                  - dynamodb:GetItem
+                Resource:
+                  Fn::ImportValue: !Sub "${ProjectName}-${Stage}-StockQuotesTableArn"
+                # Read-only, exactly what handler.py's quotes_table.query()
+                # call needs - no PutItem/UpdateItem/DeleteItem/Scan.
+
+  QuotesApiFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "${ProjectName}-${Stage}-quotes-api"
+      Runtime: python3.12
+      Handler: handler.handler
+      Timeout: 10
+      MemorySize: 128
+      Role: !GetAtt QuotesApiRole.Arn
+      Code:
+        S3Bucket: !Ref LambdaCodeBucket
+        S3Key: !Sub "${LambdaCodeKeyPrefix}quotes-api.zip"
+      Environment:
+        Variables:
+          STOCK_QUOTES_TABLE:
+            Fn::ImportValue: !Sub "${ProjectName}-${Stage}-StockQuotesTableName"
+          ALLOWED_SYMBOLS: "AAPL,RELIANCE,VOD,7203,BHP,ASML"
+          CORS_ALLOW_ORIGIN: !Ref CorsAllowOrigin
+
+  QuotesApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${QuotesApiFunction}"
+      RetentionInDays: 30
+
+  ##########################################################################
+  # LAMBDA: signals-api (GET /signals) - NEW role, NEW function
+  # Handler env vars confirmed by reading lambdas/signals-api/handler.py:
+  # SIGNALS_TABLE, ALLOWED_SYMBOLS, CORS_ALLOW_ORIGIN.
+  ##########################################################################
+  SignalsApiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ProjectName}-${Stage}-signals-api-role"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: CloudWatchLogsAccess
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogGroup]
+                Resource: "*"
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource:
+                  - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ProjectName}-${Stage}-signals-api*"
+        - PolicyName: SignalsReadOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:Query
+                  - dynamodb:GetItem
+                Resource:
+                  Fn::ImportValue: !Sub "${ProjectName}-${Stage}-SignalsTableArn"
+                # Explicitly unchanged from this layer's spec note about
+                # "SignalsApiRole is explicitly unchanged" in
+                # 09-order-iam.yaml's header - that comment referred to
+                # a role that did not exist yet; this is its real,
+                # first-ever definition, read-only as specified.
+
+  SignalsApiFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "${ProjectName}-${Stage}-signals-api"
+      Runtime: python3.12
+      Handler: handler.handler
+      Timeout: 10
+      MemorySize: 128
+      Role: !GetAtt SignalsApiRole.Arn
+      Code:
+        S3Bucket: !Ref LambdaCodeBucket
+        S3Key: !Sub "${LambdaCodeKeyPrefix}signals-api.zip"
+      Environment:
+        Variables:
+          SIGNALS_TABLE:
+            Fn::ImportValue: !Sub "${ProjectName}-${Stage}-SignalsTableName"
+          ALLOWED_SYMBOLS: "AAPL,RELIANCE,VOD,7203,BHP,ASML"
+          CORS_ALLOW_ORIGIN: !Ref CorsAllowOrigin
+
+  SignalsApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${SignalsApiFunction}"
+      RetentionInDays: 30
+
+  ##########################################################################
+  # LAMBDA: pattern-scanner (EventBridge, rate(1 minute)) - function ONLY.
+  # Reuses the EXISTING PatternScannerRole from infra/02-iam-roles.yaml -
+  # see this file's header for why a second role is not created here.
+  # Handler env vars confirmed by reading lambdas/pattern-scanner/handler.py:
+  # STOCK_QUOTES_TABLE, PATTERNS_TABLE. Imports `trading_core` - layer attached.
+  ##########################################################################
+  PatternScannerFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "${ProjectName}-${Stage}-pattern-scanner"
+      Runtime: python3.12
+      Handler: handler.handler
+      Timeout: 60
+      MemorySize: 256
+      Role:
+        Fn::ImportValue: !Sub "${ProjectName}-${Stage}-PatternScannerRoleArn"
+      Layers:
+        - Fn::ImportValue: !Sub "${ProjectName}-${Stage}-TradingCoreLayerArn"
+        # infra/14-trading-core-layer.yaml must deploy before this stack.
+      Code:
+        S3Bucket: !Ref LambdaCodeBucket
+        S3Key: !Sub "${LambdaCodeKeyPrefix}pattern-scanner.zip"
+      Environment:
+        Variables:
+          STOCK_QUOTES_TABLE:
+            Fn::ImportValue: !Sub "${ProjectName}-${Stage}-StockQuotesTableName"
+          PATTERNS_TABLE:
+            Fn::ImportValue: !Sub "${ProjectName}-${Stage}-PatternsTableName"
+
+  PatternScannerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${PatternScannerFunction}"
+      RetentionInDays: 30
+
+  # NOTE: the EventBridge invoke permission for this function
+  # (PatternScannerSchedulePermission) already exists in
+  # infra/03-events.yaml and takes PatternScannerFunctionName as a
+  # parameter - it does not need to be duplicated here. Pass this
+  # stack's PatternScannerFunctionName output into that parameter at
+  # deploy time (see the corrected scripts/deploy.sh).
+
+  ##########################################################################
+  # LAMBDA: backtest (POST /backtest) - function ONLY.
+  # Reuses the EXISTING BacktestRole from infra/06-backtest.yaml - see
+  # this file's header for why a second role is not created here.
+  # Handler env vars confirmed by reading lambdas/backtest/handler.py:
+  # BACKTEST_RESULTS_TABLE, ATHENA_WORKGROUP, ATHENA_DATABASE,
+  # ATHENA_RESULTS_BUCKET, CORS_ALLOW_ORIGIN. Imports `trading_core` -
+  # layer attached.
+  ##########################################################################
+  BacktestFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "${ProjectName}-${Stage}-backtest"
+      Runtime: python3.12
+      Handler: handler.handler
+      Timeout: 120
+      MemorySize: 512
+      Role:
+        Fn::ImportValue: !Sub "${ProjectName}-${Stage}-BacktestRoleArn"
+      Layers:
+        - Fn::ImportValue: !Sub "${ProjectName}-${Stage}-TradingCoreLayerArn"
+      Code:
+        S3Bucket: !Ref LambdaCodeBucket
+        S3Key: !Sub "${LambdaCodeKeyPrefix}backtest.zip"
+      Environment:
+        Variables:
+          BACKTEST_RESULTS_TABLE:
+            Fn::ImportValue: !Sub "${ProjectName}-${Stage}-BacktestResultsTableName"
+          ATHENA_WORKGROUP:
+            Fn::ImportValue: !Sub "${ProjectName}-${Stage}-AthenaWorkgroupName"
+          ATHENA_DATABASE:
+            Fn::ImportValue: !Sub "${ProjectName}-${Stage}-GlueDatabaseName"
+          ATHENA_RESULTS_BUCKET:
+            Fn::ImportValue: !Sub "${ProjectName}-${Stage}-AthenaResultsBucketName"
+          CORS_ALLOW_ORIGIN: !Ref CorsAllowOrigin
+
+  BacktestLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${BacktestFunction}"
+      RetentionInDays: 30
+
+  # NOTE: the API Gateway invoke permission for this function
+  # (BacktestApiInvokePermission) already exists in infra/05-api.yaml
+  # and takes BacktestFunctionName/Arn as parameters - not duplicated
+  # here.
+
+Outputs:
+  QuotesApiFunctionArn:
+    Value: !GetAtt QuotesApiFunction.Arn
+    Export: { Name: !Sub "${ProjectName}-${Stage}-QuotesApiFunctionArn" }
+  QuotesApiFunctionName:
+    Value: !Ref QuotesApiFunction
+    Export: { Name: !Sub "${ProjectName}-${Stage}-QuotesApiFunctionName" }
+  SignalsApiFunctionArn:
+    Value: !GetAtt SignalsApiFunction.Arn
+    Export: { Name: !Sub "${ProjectName}-${Stage}-SignalsApiFunctionArn" }
+  SignalsApiFunctionName:
+    Value: !Ref SignalsApiFunction
+    Export: { Name: !Sub "${ProjectName}-${Stage}-SignalsApiFunctionName" }
+  PatternScannerFunctionArn:
+    Value: !GetAtt PatternScannerFunction.Arn
+    Export: { Name: !Sub "${ProjectName}-${Stage}-PatternScannerFunctionArn" }
+  PatternScannerFunctionName:
+    Value: !Ref PatternScannerFunction
+    Export: { Name: !Sub "${ProjectName}-${Stage}-PatternScannerFunctionName" }
+  BacktestFunctionArn:
+    Value: !GetAtt BacktestFunction.Arn
+    Export: { Name: !Sub "${ProjectName}-${Stage}-BacktestFunctionArn" }
+  BacktestFunctionName:
+    Value: !Ref BacktestFunction
+    Export: { Name: !Sub "${ProjectName}-${Stage}-BacktestFunctionName" }

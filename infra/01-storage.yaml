@@ -1,0 +1,289 @@
+# =============================================================================
+# PAPER TRADING ONLY until LIVE mode is explicitly enabled.
+# Not financial advice. Trading involves risk of loss.
+# Kill switch and duplicate order filter are always enforced.
+# =============================================================================
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Stock Trading Platform - Layer 1: Storage
+  DynamoDB tables (StockQuotes, WsConnections, Patterns, Signals, Orders,
+  AuditLog, PnLHistory, Settings), Kinesis stream, and S3 buckets.
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: stock-agent
+  Stage:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, staging, prod]
+
+Resources:
+
+  ##########################################################################
+  # KINESIS - StockPriceStream (1 shard, per spec)
+  ##########################################################################
+  StockPriceStream:
+    Type: AWS::Kinesis::Stream
+    Properties:
+      Name: !Sub "${ProjectName}-${Stage}-StockPriceStream"
+      ShardCount: 1
+      RetentionPeriodHours: 24
+      StreamEncryption:
+        EncryptionType: KMS
+        KeyId: alias/aws/kinesis
+      Tags:
+        - Key: Project
+          Value: StockAgent
+
+  ##########################################################################
+  # DYNAMODB: StockQuotes
+  # PK=symbol (S), SK=timestamp (S) ; TTL=expiry ; GSI on timestamp
+  ##########################################################################
+  StockQuotesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${ProjectName}-${Stage}-StockQuotes"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: symbol
+          AttributeType: S
+        - AttributeName: timestamp
+          AttributeType: S
+      KeySchema:
+        - AttributeName: symbol
+          KeyType: HASH
+        - AttributeName: timestamp
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: timestamp-index
+          KeySchema:
+            - AttributeName: timestamp
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+      TimeToLiveSpecification:
+        AttributeName: expiry
+        Enabled: true
+      SSESpecification:
+        SSEEnabled: true
+      Tags:
+        - Key: Project
+          Value: StockAgent
+
+  ##########################################################################
+  # DYNAMODB: WsConnections
+  # PK=connectionId (S)
+  ##########################################################################
+  WsConnectionsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${ProjectName}-${Stage}-WsConnections"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: connectionId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: connectionId
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: expiry
+        Enabled: true
+      Tags:
+        - Key: Project
+          Value: StockAgent
+
+  ##########################################################################
+  # DYNAMODB: Patterns
+  # PK=symbol (S), SK=timestamp (S)
+  # Stream enabled: consumed by the Signal Engine Lambda (Layer 2).
+  ##########################################################################
+  PatternsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${ProjectName}-${Stage}-Patterns"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: symbol
+          AttributeType: S
+        - AttributeName: timestamp
+          AttributeType: S
+      KeySchema:
+        - AttributeName: symbol
+          KeyType: HASH
+        - AttributeName: timestamp
+          KeyType: RANGE
+      StreamSpecification:
+        StreamViewType: NEW_IMAGE
+      SSESpecification:
+        SSEEnabled: true
+      Tags:
+        - Key: Project
+          Value: StockAgent
+
+  ##########################################################################
+  # DYNAMODB: Signals
+  # PK=symbol (S), SK=timestamp (S)
+  ##########################################################################
+  SignalsTable:
+    # Layer 8 UPDATE: StreamSpecification added - lambdas/auto-executor
+    # consumes this stream (INSERT only) to route signals to order-engine
+    # for symbols with AutoExecution enabled. No stream existed on this
+    # table before Layer 8; without it the auto-executor event source
+    # mapping in infra/13-live-mode.yaml would have nothing to attach to.
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${ProjectName}-${Stage}-Signals"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: symbol
+          AttributeType: S
+        - AttributeName: timestamp
+          AttributeType: S
+      KeySchema:
+        - AttributeName: symbol
+          KeyType: HASH
+        - AttributeName: timestamp
+          KeyType: RANGE
+      StreamSpecification:
+        StreamViewType: NEW_IMAGE
+      SSESpecification:
+        SSEEnabled: true
+      Tags:
+        - Key: Project
+          Value: StockAgent
+
+  ##########################################################################
+  # DYNAMODB: PnLHistory
+  # PK=symbol (S), SK=timestamp (S)
+  ##########################################################################
+  PnLHistoryTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${ProjectName}-${Stage}-PnLHistory"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: symbol
+          AttributeType: S
+        - AttributeName: timestamp
+          AttributeType: S
+      KeySchema:
+        - AttributeName: symbol
+          KeyType: HASH
+        - AttributeName: timestamp
+          KeyType: RANGE
+      SSESpecification:
+        SSEEnabled: true
+      Tags:
+        - Key: Project
+          Value: StockAgent
+
+  ##########################################################################
+  # S3: frontend hosting bucket (origin for CloudFront in Layer 9)
+  ##########################################################################
+  FrontendHostingBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "${ProjectName}-${Stage}-frontend-${AWS::AccountId}"
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      Tags:
+        - Key: Project
+          Value: StockAgent
+
+  ##########################################################################
+  # S3: historical OHLCV bucket (Parquet, for backtesting via Athena)
+  ##########################################################################
+  HistoricalDataBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "${ProjectName}-${Stage}-historical-${AWS::AccountId}"
+      LifecycleConfiguration:
+        Rules:
+          - Id: TransitionOldData
+            Status: Enabled
+            Transitions:
+              - TransitionInDays: 90
+                StorageClass: STANDARD_IA
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      Tags:
+        - Key: Project
+          Value: StockAgent
+
+Outputs:
+  StockPriceStreamName:
+    Value: !Ref StockPriceStream
+    Export: { Name: !Sub "${ProjectName}-${Stage}-StockPriceStreamName" }
+  StockPriceStreamArn:
+    Value: !GetAtt StockPriceStream.Arn
+    Export: { Name: !Sub "${ProjectName}-${Stage}-StockPriceStreamArn" }
+
+  StockQuotesTableName:
+    Value: !Ref StockQuotesTable
+    Export: { Name: !Sub "${ProjectName}-${Stage}-StockQuotesTableName" }
+  StockQuotesTableArn:
+    Value: !GetAtt StockQuotesTable.Arn
+    Export: { Name: !Sub "${ProjectName}-${Stage}-StockQuotesTableArn" }
+
+  WsConnectionsTableName:
+    Value: !Ref WsConnectionsTable
+    Export: { Name: !Sub "${ProjectName}-${Stage}-WsConnectionsTableName" }
+  WsConnectionsTableArn:
+    Value: !GetAtt WsConnectionsTable.Arn
+    Export: { Name: !Sub "${ProjectName}-${Stage}-WsConnectionsTableArn" }
+
+  PatternsTableName:
+    Value: !Ref PatternsTable
+    Export: { Name: !Sub "${ProjectName}-${Stage}-PatternsTableName" }
+  PatternsTableArn:
+    Value: !GetAtt PatternsTable.Arn
+    Export: { Name: !Sub "${ProjectName}-${Stage}-PatternsTableArn" }
+  PatternsTableStreamArn:
+    Value: !GetAtt PatternsTable.StreamArn
+    Export: { Name: !Sub "${ProjectName}-${Stage}-PatternsTableStreamArn" }
+
+  SignalsTableName:
+    Value: !Ref SignalsTable
+    Export: { Name: !Sub "${ProjectName}-${Stage}-SignalsTableName" }
+  SignalsTableArn:
+    Value: !GetAtt SignalsTable.Arn
+    Export: { Name: !Sub "${ProjectName}-${Stage}-SignalsTableArn" }
+  SignalsTableStreamArn:
+    Value: !GetAtt SignalsTable.StreamArn
+    Export: { Name: !Sub "${ProjectName}-${Stage}-SignalsTableStreamArn" }
+
+  PnLHistoryTableName:
+    Value: !Ref PnLHistoryTable
+    Export: { Name: !Sub "${ProjectName}-${Stage}-PnLHistoryTableName" }
+  PnLHistoryTableArn:
+    Value: !GetAtt PnLHistoryTable.Arn
+    Export: { Name: !Sub "${ProjectName}-${Stage}-PnLHistoryTableArn" }
+
+  FrontendHostingBucketName:
+    Value: !Ref FrontendHostingBucket
+    Export: { Name: !Sub "${ProjectName}-${Stage}-FrontendHostingBucketName" }
+  FrontendHostingBucketArn:
+    Value: !GetAtt FrontendHostingBucket.Arn
+    Export: { Name: !Sub "${ProjectName}-${Stage}-FrontendHostingBucketArn" }
+
+  HistoricalDataBucketName:
+    Value: !Ref HistoricalDataBucket
+    Export: { Name: !Sub "${ProjectName}-${Stage}-HistoricalDataBucketName" }
+  HistoricalDataBucketArn:
+    Value: !GetAtt HistoricalDataBucket.Arn
+    Export: { Name: !Sub "${ProjectName}-${Stage}-HistoricalDataBucketArn" }

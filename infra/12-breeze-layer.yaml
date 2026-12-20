@@ -1,0 +1,51 @@
+# =============================================================================
+# PAPER TRADING ONLY until LIVE is explicitly enabled.
+# Not financial advice. Trading involves risk of loss.
+# =============================================================================
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Stock Trading Platform - Layer 7: breeze-connect Lambda Layer
+  Packages the pinned breeze-connect SDK (see
+  layers/breeze-connect/requirements.txt) as a Lambda layer, attached to
+  the order-engine function so lambdas/order-engine/adapters/icici.py
+  can `from breeze_connect import BreezeConnect`.
+
+  BUILD STEP (not expressed in CloudFormation - do this before deploying):
+    pip install -r layers/breeze-connect/requirements.txt \
+      -t layers/breeze-connect/python/
+    cd layers/breeze-connect && zip -r ../breeze-connect-layer.zip python/
+  Then upload breeze-connect-layer.zip to the LambdaCodeBucket (same
+  bucket/key convention as the other Lambda zips - see scripts/deploy.sh
+  once it exists) and reference that S3 key below.
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: stock-agent
+  Stage:
+    Type: String
+    Default: dev
+  LambdaCodeBucket:
+    Type: String
+    Description: S3 bucket holding the zipped breeze-connect-layer.zip (built per the BUILD STEP above).
+  BreezeLayerS3Key:
+    Type: String
+    Default: lambda-layers/breeze-connect-layer.zip
+
+Resources:
+
+  BreezeConnectLayer:
+    Type: AWS::Lambda::LayerVersion
+    Properties:
+      LayerName: !Sub "${ProjectName}-${Stage}-breeze-connect"
+      Description: Pinned breeze-connect==1.0.67 SDK for the ICICI adapter (# VERIFY version is still current before deploy)
+      Content:
+        S3Bucket: !Ref LambdaCodeBucket
+        S3Key: !Ref BreezeLayerS3Key
+      CompatibleRuntimes:
+        - python3.12
+
+Outputs:
+  BreezeConnectLayerArn:
+    Value: !Ref BreezeConnectLayer
+    Export: { Name: !Sub "${ProjectName}-${Stage}-BreezeConnectLayerArn" }

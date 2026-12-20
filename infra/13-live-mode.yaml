@@ -1,0 +1,453 @@
+# =============================================================================
+# LIVE MODE ROUTES REAL ORDERS TO REAL BROKERS.
+# Not financial advice. Trading involves risk of loss.
+# Kill switch and duplicate-order filter always enforced.
+# =============================================================================
+# ⚠️ GAP CARRIED FORWARD: order-engine's own AWS::Lambda::Function
+# resource does not exist in ANY infra template in this project (same
+# gap flagged in Layer 5's infra/09-order-iam.yaml for
+# quotes-api/signals-api/backtest). This means order-engine cannot be
+# attached to the trading_core Lambda layer via CloudFormation today
+# either - there is no function resource to attach it to. LiveModeFunction
+# below CAN be and IS attached to the layer (its function resource
+# exists in this file), but if _check_paper_orders_verified or any
+# other live-mode logic is ever moved into order-engine itself, that
+# move will hit this same missing-compute-resource gap. Flagging
+# rather than silently inventing a compute template as a side effect
+# of this fix pass - that is a bigger, separate piece of work.
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Stock Trading Platform - Layer 8: Live Mode Switch + Auto-Executor
+  LiveModeLambda (POST /settings/mode), AutoExecutorLambda (DynamoDB
+  Stream consumer on SignalsTable), their IAM roles, the stream event
+  source mapping with a DLQ, and a CloudWatch alarm that fires whenever
+  TradingMode switches to LIVE.
+
+  Renumbered from the requested "12-live-mode.yaml" to 13, since 12 is
+  used by Layer 7's infra/12-breeze-layer.yaml.
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: stock-agent
+  Stage:
+    Type: String
+    Default: dev
+  LambdaCodeBucket:
+    Type: String
+  LambdaCodeKeyPrefix:
+    Type: String
+    Default: lambda-code/
+  OrderEngineFunctionArn:
+    Type: String
+    Description: ARN of the order-engine Lambda (from infra's compute stack output).
+  AlertEmailTopicArn:
+    Type: String
+    Default: ""
+    Description: >
+      Optional SNS topic ARN (e.g. the SignalAlertsTopic from
+      04-sns-ses.yaml) to notify when LIVE mode is activated. Leave
+      blank to skip the alarm's SNS action (the alarm metric still
+      exists and is visible in CloudWatch either way).
+
+Conditions:
+  HasAlertTopic: !Not [!Equals [!Ref AlertEmailTopicArn, ""]]
+
+Resources:
+
+  ##########################################################################
+  # LAMBDA: live-mode (POST /settings/mode)
+  ##########################################################################
+  LiveModeRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ProjectName}-${Stage}-live-mode-role"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: CloudWatchLogsOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogGroup]
+                Resource: "*"
+                # Same AWS limitation noted elsewhere in this project -
+                # CreateLogGroup cannot be resource-scoped.
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource:
+                  - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ProjectName}-${Stage}-live-mode*"
+        - PolicyName: SettingsReadWrite
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem]
+                Resource:
+                  Fn::ImportValue: !Sub "${ProjectName}-${Stage}-SettingsTableArn"
+        - PolicyName: OrdersReadOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:Scan]
+                Resource:
+                  Fn::ImportValue: !Sub "${ProjectName}-${Stage}-OrdersTableArn"
+                # Added for _check_paper_orders_verified's lookback scan
+                # (post-Layer-8 review fix) - read-only, Scan+GetItem
+                # class only, no write access to OrdersTable from here.
+        - PolicyName: AuditLogWriteOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:PutItem]
+                Resource:
+                  Fn::ImportValue: !Sub "${ProjectName}-${Stage}-AuditLogTableArn"
+                # PutItem only - same "never Delete/Get/Query AuditLogTable
+                # beyond what's needed" posture as OrderEngineRole.
+
+  LiveModeFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "${ProjectName}-${Stage}-live-mode"
+      Runtime: python3.12
+      Handler: handler.handler
+      Timeout: 15
+      MemorySize: 128
+      Role: !GetAtt LiveModeRole.Arn
+      Layers:
+        - Fn::ImportValue: !Sub "${ProjectName}-${Stage}-TradingCoreLayerArn"
+        # Needed for `from trading_core import safety` in handler.py.
+        # infra/14-trading-core-layer.yaml (new - created as part of
+        # this fix) must be deployed BEFORE this stack for this import
+        # to resolve. NOTE: pattern-scanner and backtest, which also
+        # `from trading_core import ...`, still have no
+        # AWS::Lambda::Function resource anywhere to attach this same
+        # layer to - that remains a separate, already-flagged gap.
+      Code:
+        S3Bucket: !Ref LambdaCodeBucket
+        S3Key: !Sub "${LambdaCodeKeyPrefix}live-mode.zip"
+      Environment:
+        Variables:
+          SETTINGS_TABLE:
+            Fn::ImportValue: !Sub "${ProjectName}-${Stage}-SettingsTableName"
+          ORDERS_TABLE:
+            Fn::ImportValue: !Sub "${ProjectName}-${Stage}-OrdersTableName"
+          AUDIT_LOG_TABLE:
+            Fn::ImportValue: !Sub "${ProjectName}-${Stage}-AuditLogTableName"
+
+  LiveModeLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${LiveModeFunction}"
+      RetentionInDays: 90
+      # 90 days (longer than most other Lambdas in this project) -
+      # mode-switch history is exactly the kind of record worth
+      # keeping longer for incident review.
+
+  ##########################################################################
+  # LAMBDA: auto-executor (DynamoDB Stream on SignalsTable)
+  ##########################################################################
+  AutoExecutorRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ProjectName}-${Stage}-auto-executor-role"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: CloudWatchLogsOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogGroup]
+                Resource: "*"
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource:
+                  - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ProjectName}-${Stage}-auto-executor*"
+        - PolicyName: SettingsReadOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:GetItem]
+                Resource:
+                  Fn::ImportValue: !Sub "${ProjectName}-${Stage}-SettingsTableArn"
+                # AutoExecution flags only - this role has no write
+                # access to Settings, Orders, or AuditLog at all. It
+                # cannot place an order itself; it can only ASK
+                # order-engine to, via lambda:InvokeFunction below.
+        - PolicyName: InvokeOrderEngineOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [lambda:InvokeFunction]
+                Resource: !Ref OrderEngineFunctionArn
+        - PolicyName: AuditLogWriteOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:PutItem]
+                Resource:
+                  Fn::ImportValue: !Sub "${ProjectName}-${Stage}-AuditLogTableArn"
+                # Added in the post-Layer-8 review fixes: auto-executor
+                # now writes SKIPPED/ERROR audit entries directly
+                # (India-symbol skips, stale-signal skips) rather than
+                # only relying on order-engine's own audit trail for
+                # orders it actually forwards. PutItem only, same
+                # posture as every other role's AuditLogTable access.
+        - PolicyName: SignalsStreamConsumeOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetRecords
+                  - dynamodb:GetShardIterator
+                  - dynamodb:DescribeStream
+                  - dynamodb:ListStreams
+                Resource:
+                  Fn::ImportValue: !Sub "${ProjectName}-${Stage}-SignalsTableStreamArn"
+        - PolicyName: DLQSendOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [sqs:SendMessage]
+                Resource: !GetAtt AutoExecutorDLQ.Arn
+
+  AutoExecutorFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "${ProjectName}-${Stage}-auto-executor"
+      Runtime: python3.12
+      Handler: handler.handler
+      Timeout: 30
+      MemorySize: 128
+      Role: !GetAtt AutoExecutorRole.Arn
+      Code:
+        S3Bucket: !Ref LambdaCodeBucket
+        S3Key: !Sub "${LambdaCodeKeyPrefix}auto-executor.zip"
+      Environment:
+        Variables:
+          ORDER_LAMBDA_ARN: !Ref OrderEngineFunctionArn
+          SETTINGS_TABLE:
+            Fn::ImportValue: !Sub "${ProjectName}-${Stage}-SettingsTableName"
+          AUDIT_LOG_TABLE:
+            Fn::ImportValue: !Sub "${ProjectName}-${Stage}-AuditLogTableName"
+
+  AutoExecutorLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AutoExecutorFunction}"
+      RetentionInDays: 30
+
+  AutoExecutorDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${ProjectName}-${Stage}-AutoExecutorDLQ"
+      MessageRetentionPeriod: 1209600 # 14 days
+      SqsManagedSseEnabled: true
+
+  AutoExecutorEventSourceMapping:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn:
+        Fn::ImportValue: !Sub "${ProjectName}-${Stage}-SignalsTableStreamArn"
+      FunctionName: !GetAtt AutoExecutorFunction.Arn
+      StartingPosition: LATEST
+      BatchSize: 10
+      BisectBatchOnFunctionError: true
+      MaximumRetryAttempts: 3
+      FilterCriteria:
+        Filters:
+          - Pattern: '{"eventName": ["INSERT"]}'
+      DestinationConfig:
+        OnFailure:
+          Destination: !GetAtt AutoExecutorDLQ.Arn
+
+  ##########################################################################
+  # CLOUDWATCH ALARM: AutoExecutor Lambda errors (added per fix #6 -
+  # previously only the LIVE-activation alarm existed; this one and the
+  # DLQ-depth alarm below did not exist at all before this fix).
+  ##########################################################################
+  AutoExecutorErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${ProjectName}-${Stage}-auto-executor-errors"
+      AlarmDescription: Fires when the AutoExecutor Lambda itself errors (not a risk-guard block - an actual Lambda execution failure).
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref AutoExecutorFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !If [HasAlertTopic, !Ref AlertEmailTopicArn, !Ref "AWS::NoValue"]
+
+  ##########################################################################
+  # CLOUDWATCH ALARM: AutoExecutorDLQ depth > 0 (a signal that was never
+  # successfully processed, not even after retries - an operator should
+  # know about this, since it may mean a signal never reached order-engine
+  # at all).
+  ##########################################################################
+  AutoExecutorDLQDepthAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${ProjectName}-${Stage}-auto-executor-dlq-depth"
+      AlarmDescription: Fires when AutoExecutorDLQ has any messages - a signal failed to process even after retries.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt AutoExecutorDLQ.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !If [HasAlertTopic, !Ref AlertEmailTopicArn, !Ref "AWS::NoValue"]
+
+  ##########################################################################
+  # CLOUDWATCH ALARM: fires whenever TradingMode switches to LIVE.
+  # Implemented as a Logs Metric Filter + Alarm on LiveModeFunction's
+  # own log group, matching the MODE_SWITCH audit line this Lambda
+  # prints - CloudWatch has no native "DynamoDB item value changed to X"
+  # metric, so a log-based filter is the practical way to alarm on this.
+  ##########################################################################
+  LiveModeActivatedMetricFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref LiveModeLogGroup
+      FilterPattern: '"to_mode": "LIVE"'
+      MetricTransformations:
+        - MetricName: LiveModeActivatedCount
+          MetricNamespace: !Sub "${ProjectName}/${Stage}"
+          MetricValue: "1"
+          DefaultValue: 0
+
+  LiveModeActivatedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${ProjectName}-${Stage}-live-mode-activated"
+      AlarmDescription: Fires whenever TradingMode is switched to LIVE - this is an operator-visibility alarm, not an error condition.
+      Namespace: !Sub "${ProjectName}/${Stage}"
+      MetricName: LiveModeActivatedCount
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !If [HasAlertTopic, !Ref AlertEmailTopicArn, !Ref "AWS::NoValue"]
+
+  ##########################################################################
+  # LAMBDA: settings-auto-execution (GET/POST /settings/auto-execution)
+  # Added in the post-Layer-8 review fixes - this route previously had
+  # no backend Lambda at all, despite frontend/src/components/
+  # AutoExecutionPanel.jsx calling it since Layer 8.
+  ##########################################################################
+  SettingsAutoExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ProjectName}-${Stage}-settings-auto-execution-role"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: CloudWatchLogsOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogGroup]
+                Resource: "*"
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource:
+                  - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ProjectName}-${Stage}-settings-auto-execution*"
+        - PolicyName: SettingsReadWrite
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem]
+                Resource:
+                  Fn::ImportValue: !Sub "${ProjectName}-${Stage}-SettingsTableArn"
+        - PolicyName: AuditLogWriteOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:PutItem]
+                Resource:
+                  Fn::ImportValue: !Sub "${ProjectName}-${Stage}-AuditLogTableArn"
+
+  SettingsAutoExecutionFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "${ProjectName}-${Stage}-settings-auto-execution"
+      Runtime: python3.12
+      Handler: handler.handler
+      Timeout: 15
+      MemorySize: 128
+      Role: !GetAtt SettingsAutoExecutionRole.Arn
+      Code:
+        S3Bucket: !Ref LambdaCodeBucket
+        S3Key: !Sub "${LambdaCodeKeyPrefix}settings-auto-execution.zip"
+      Environment:
+        Variables:
+          SETTINGS_TABLE:
+            Fn::ImportValue: !Sub "${ProjectName}-${Stage}-SettingsTableName"
+          AUDIT_LOG_TABLE:
+            Fn::ImportValue: !Sub "${ProjectName}-${Stage}-AuditLogTableName"
+
+  SettingsAutoExecutionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${SettingsAutoExecutionFunction}"
+      RetentionInDays: 30
+
+Outputs:
+  LiveModeFunctionArn:
+    Value: !GetAtt LiveModeFunction.Arn
+    Export: { Name: !Sub "${ProjectName}-${Stage}-LiveModeFunctionArn" }
+  LiveModeFunctionName:
+    Value: !Ref LiveModeFunction
+  AutoExecutorFunctionArn:
+    Value: !GetAtt AutoExecutorFunction.Arn
+    Export: { Name: !Sub "${ProjectName}-${Stage}-AutoExecutorFunctionArn" }
+  SettingsAutoExecutionFunctionArn:
+    Value: !GetAtt SettingsAutoExecutionFunction.Arn
+    Export: { Name: !Sub "${ProjectName}-${Stage}-SettingsAutoExecutionFunctionArn" }
+  SettingsAutoExecutionFunctionName:
+    Value: !Ref SettingsAutoExecutionFunction
+  AutoExecutorDLQArn:
+    Value: !GetAtt AutoExecutorDLQ.Arn

@@ -1,0 +1,259 @@
+# =============================================================================
+# PAPER TRADING ONLY until LIVE is explicitly enabled.
+# Not financial advice. Trading involves risk of loss.
+# Kill switch and duplicate order filter are always enforced.
+# =============================================================================
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Stock Trading Platform - WebSocket API (Layer 9 fix)
+
+  Closes a gap flagged repeatedly since Layer 3: no WebSocket API has
+  ever existed anywhere in this project, despite
+  lambdas/processor/handler.py's broadcast logic and
+  frontend/src/hooks/useWebSocket.js both being written as if one
+  does. This template creates a real API Gateway WebSocket API
+  (AWS::ApiGatewayV2::Api, ProtocolType WEBSOCKET) with $connect and
+  $disconnect routes backed by the new lambdas/ws-connect Lambda
+  (also new in this fix - see that file's own docstring).
+
+  UPDATE (later Layer 9 fix): per-symbol server-side filtering is now
+  added too - a "subscribe" route (RouteSelectionExpression
+  "$request.body.action" routes {"action":"subscribe",...} here, NOT
+  to $default) handles useWebSocket.js's existing
+  {"action":"subscribe","symbol":...} message and stores the symbol on
+  the connection's row; processor.py now filters its broadcast by that
+  stored symbol (see lambdas/processor/handler.py's own updated
+  docstring). A $default route also now exists, for visibility on any
+  message that doesn't match "subscribe" - it did not exist at all
+  before this update, which would itself have been a silent-drop
+  failure mode under this API's RouteSelectionExpression.
+
+  IAM FIX INCLUDED: infra/02-iam-roles.yaml's ProcessorLambdaRole has
+  always had a genuinely wildcard execute-api:ManageConnections
+  resource ("*/*/POST/@connections/*") because no real WebSocket API
+  ID existed to scope it to. This template's own Outputs export the
+  real WebSocketApiId so that wildcard can finally be tightened - see
+  the corresponding edit to infra/02-iam-roles.yaml alongside this file.
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: stock-agent
+  Stage:
+    Type: String
+    Default: dev
+  LambdaCodeBucket:
+    Type: String
+  LambdaCodeKeyPrefix:
+    Type: String
+    Default: lambda-code/
+
+Resources:
+
+  ##########################################################################
+  # LAMBDA: ws-connect ($connect / $disconnect)
+  ##########################################################################
+  WsConnectRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ProjectName}-${Stage}-ws-connect-role"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: CloudWatchLogsAccess
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogGroup]
+                Resource: "*"
+                # AWS limitation, not a shortcut - same documented
+                # exception used consistently elsewhere in this project.
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource:
+                  - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ProjectName}-${Stage}-ws-connect*"
+        - PolicyName: WsConnectionsReadWrite
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:UpdateItem
+                Resource:
+                  Fn::ImportValue: !Sub "${ProjectName}-${Stage}-WsConnectionsTableArn"
+                # PutItem for $connect, DeleteItem for $disconnect,
+                # UpdateItem for the new "subscribe" route (Layer 9 fix -
+                # writes the per-connection symbol attribute used by
+                # processor.py's filtered broadcast). Still no
+                # GetItem/Query/Scan - this Lambda never reads the
+                # table, only writes/updates its own connection's row.
+                # scoped to WsConnectionsTable ONLY, same posture as
+                # ProcessorLambdaRole's own scoped DeleteItem there.
+                # No GetItem/Query/Scan needed - this Lambda never
+                # reads the table, only writes its own connection's row.
+
+  WsConnectFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "${ProjectName}-${Stage}-ws-connect"
+      Runtime: python3.12
+      Handler: handler.handler
+      Timeout: 10
+      MemorySize: 128
+      Role: !GetAtt WsConnectRole.Arn
+      Code:
+        S3Bucket: !Ref LambdaCodeBucket
+        S3Key: !Sub "${LambdaCodeKeyPrefix}ws-connect.zip"
+      Environment:
+        Variables:
+          WS_CONNECTIONS_TABLE:
+            Fn::ImportValue: !Sub "${ProjectName}-${Stage}-WsConnectionsTableName"
+
+  WsConnectLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${WsConnectFunction}"
+      RetentionInDays: 30
+
+  ##########################################################################
+  # WEBSOCKET API (API Gateway v2, WEBSOCKET protocol)
+  ##########################################################################
+  WebSocketApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub "${ProjectName}-${Stage}-websocket"
+      ProtocolType: WEBSOCKET
+      RouteSelectionExpression: "$request.body.action"
+      # Matches useWebSocket.js's {"action":"subscribe","symbol":...}
+      # message shape - the SubscribeRoute and DefaultRoute resources
+      # below are the real routes this expression dispatches to
+      # (Layer 9 fix - see this template's module header for the
+      # earlier, narrower version of this API that predated them).
+
+  WsConnectIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref WebSocketApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${WsConnectFunction.Arn}/invocations"
+
+  ConnectRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref WebSocketApi
+      RouteKey: $connect
+      AuthorizationType: NONE
+      # Deliberately unauthenticated, matching Layer 3's explicit
+      # decision that the live dashboard/chart views stay public
+      # (Cognito arrives only for the trading routes - see Layer 3/5
+      # history). A future per-symbol subscribe route could add auth
+      # if ever needed; not changed here.
+      Target: !Sub "integrations/${WsConnectIntegration}"
+
+  DisconnectRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref WebSocketApi
+      RouteKey: $disconnect
+      AuthorizationType: NONE
+      Target: !Sub "integrations/${WsConnectIntegration}"
+
+  ##########################################################################
+  # LAYER 9 FIX: per-symbol filtering routes. RouteSelectionExpression
+  # is "$request.body.action" (set above), so a client message shaped
+  # {"action":"subscribe","symbol":"AAPL"} evaluates its route key to
+  # literally "subscribe" - this route, not $default.
+  ##########################################################################
+  SubscribeRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref WebSocketApi
+      RouteKey: subscribe
+      AuthorizationType: NONE
+      Target: !Sub "integrations/${WsConnectIntegration}"
+
+  DefaultRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref WebSocketApi
+      RouteKey: $default
+      AuthorizationType: NONE
+      Target: !Sub "integrations/${WsConnectIntegration}"
+
+  WsConnectInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref WsConnectFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${WebSocketApi}/*/*"
+
+  WebSocketDeployment:
+    Type: AWS::ApiGatewayV2::Deployment
+    DependsOn:
+      - ConnectRoute
+      - DisconnectRoute
+      - SubscribeRoute
+      - DefaultRoute
+    Properties:
+      ApiId: !Ref WebSocketApi
+
+  WebSocketStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref WebSocketApi
+      DeploymentId: !Ref WebSocketDeployment
+      StageName: prod
+      DefaultRouteSettings:
+        ThrottlingRateLimit: 100
+        ThrottlingBurstLimit: 200
+        LoggingLevel: INFO
+        DataTraceEnabled: false
+        # DataTraceEnabled false - never log full request/response
+        # bodies at the API Gateway level either, consistent with this
+        # project's "never log message payloads" posture (see
+        # useWebSocket.js's own logging-note comment).
+      AccessLogSettings:
+        DestinationArn: !GetAtt WebSocketAccessLogGroup.Arn
+        Format: >-
+          {"requestId":"$context.requestId","connectionId":"$context.connectionId","routeKey":"$context.routeKey","eventType":"$context.eventType","status":"$context.status"}
+
+  WebSocketAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/apigateway/${ProjectName}-${Stage}-websocket"
+      RetentionInDays: 30
+
+Outputs:
+  WebSocketApiId:
+    Value: !Ref WebSocketApi
+    Export: { Name: !Sub "${ProjectName}-${Stage}-WebSocketApiId" }
+  WebSocketEndpoint:
+    # wss:// URL the frontend connects to (VITE_WS_ENDPOINT) - the
+    # client-facing WebSocket protocol endpoint, NOT the
+    # apigatewaymanagementapi HTTPS management endpoint processor.py
+    # uses to push messages (that one is WebSocketManagementEndpoint
+    # below - a different URL scheme for a different purpose).
+    Value: !Sub "wss://${WebSocketApi}.execute-api.${AWS::Region}.amazonaws.com/${WebSocketStage}"
+    Export: { Name: !Sub "${ProjectName}-${Stage}-WebSocketEndpoint" }
+  WebSocketManagementEndpoint:
+    # HTTPS endpoint processor.py's boto3 apigatewaymanagementapi
+    # client posts to (WEBSOCKET_API_ENDPOINT env var) - confirmed
+    # against the real AWS-documented format for this API, which
+    # differs from the client-facing wss:// URL above.
+    Value: !Sub "https://${WebSocketApi}.execute-api.${AWS::Region}.amazonaws.com/${WebSocketStage}"
+    Export: { Name: !Sub "${ProjectName}-${Stage}-WebSocketManagementEndpoint" }
+  WsConnectFunctionArn:
+    Value: !GetAtt WsConnectFunction.Arn
+    Export: { Name: !Sub "${ProjectName}-${Stage}-WsConnectFunctionArn" }
+  WsConnectFunctionName:
+    Value: !Ref WsConnectFunction
+    Export: { Name: !Sub "${ProjectName}-${Stage}-WsConnectFunctionName" }

@@ -1,0 +1,143 @@
+# =============================================================================
+# PAPER TRADING ONLY. Not financial advice.
+# Trading involves risk of loss.
+# =============================================================================
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Stock Trading Platform - Layer 5: Orders, AuditLog, Settings tables
+  (renumbered from the requested "07-orders.yaml" to 08, since 07 is
+  used by infra/07-auth.yaml in this same layer).
+
+  IMPORTANT: these three tables were originally stubbed in Layer 1's
+  infra/01-storage.yaml. This file is now their SOLE, FINAL definition -
+  OrdersTable/AuditLogTable/SettingsTable have been REMOVED from
+  01-storage.yaml to avoid a literal DynamoDB table-name collision on
+  deploy (two CloudFormation stacks cannot both own
+  "${ProjectName}-${Stage}-Orders", etc.). Nothing else in this project
+  referenced those Layer-1 exports yet, so this was a safe removal - see
+  the removal note left in 01-storage.yaml's history for traceability.
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: stock-agent
+  Stage:
+    Type: String
+    Default: dev
+
+Resources:
+
+  ##########################################################################
+  # DYNAMODB: Orders
+  # PK=userId (S), SK=orderId (S) ; GSI symbol-timestamp-index
+  ##########################################################################
+  OrdersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${ProjectName}-${Stage}-Orders"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: orderId
+          AttributeType: S
+        - AttributeName: symbol
+          AttributeType: S
+        - AttributeName: timestamp
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+        - AttributeName: orderId
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: symbol-timestamp-index
+          KeySchema:
+            - AttributeName: symbol
+              KeyType: HASH
+            - AttributeName: timestamp
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      SSESpecification:
+        SSEEnabled: true
+      Tags:
+        - Key: Project
+          Value: StockAgent
+
+  ##########################################################################
+  # DYNAMODB: AuditLog
+  # PK=orderId (S), SK=timestamp (S)
+  # PITR + DeletionProtection ON. No role anywhere in this project is
+  # ever granted DeleteItem on this table - see infra/09-order-iam.yaml,
+  # which grants PutItem only (never Delete/Update) on AuditLogTable.
+  ##########################################################################
+  AuditLogTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${ProjectName}-${Stage}-AuditLog"
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      DeletionProtectionEnabled: true
+      AttributeDefinitions:
+        - AttributeName: orderId
+          AttributeType: S
+        - AttributeName: timestamp
+          AttributeType: S
+      KeySchema:
+        - AttributeName: orderId
+          KeyType: HASH
+        - AttributeName: timestamp
+          KeyType: RANGE
+      SSESpecification:
+        SSEEnabled: true
+      Tags:
+        - Key: Project
+          Value: StockAgent
+        - Key: Retention
+          Value: NeverDelete
+
+  ##########################################################################
+  # DYNAMODB: Settings
+  # PK=settingKey (S)
+  ##########################################################################
+  SettingsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${ProjectName}-${Stage}-Settings"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: settingKey
+          AttributeType: S
+      KeySchema:
+        - AttributeName: settingKey
+          KeyType: HASH
+      SSESpecification:
+        SSEEnabled: true
+      Tags:
+        - Key: Project
+          Value: StockAgent
+
+Outputs:
+  OrdersTableName:
+    Value: !Ref OrdersTable
+    Export: { Name: !Sub "${ProjectName}-${Stage}-OrdersTableName" }
+  OrdersTableArn:
+    Value: !GetAtt OrdersTable.Arn
+    Export: { Name: !Sub "${ProjectName}-${Stage}-OrdersTableArn" }
+  OrdersTableGsiArn:
+    Value: !Sub "${OrdersTable.Arn}/index/symbol-timestamp-index"
+    Export: { Name: !Sub "${ProjectName}-${Stage}-OrdersTableGsiArn" }
+  AuditLogTableName:
+    Value: !Ref AuditLogTable
+    Export: { Name: !Sub "${ProjectName}-${Stage}-AuditLogTableName" }
+  AuditLogTableArn:
+    Value: !GetAtt AuditLogTable.Arn
+    Export: { Name: !Sub "${ProjectName}-${Stage}-AuditLogTableArn" }
+  SettingsTableName:
+    Value: !Ref SettingsTable
+    Export: { Name: !Sub "${ProjectName}-${Stage}-SettingsTableName" }
+  SettingsTableArn:
+    Value: !GetAtt SettingsTable.Arn
+    Export: { Name: !Sub "${ProjectName}-${Stage}-SettingsTableArn" }

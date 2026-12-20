@@ -1,0 +1,53 @@
+# =============================================================================
+# PAPER TRADING ONLY. Not financial advice.
+# Trading involves risk of loss.
+# =============================================================================
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Stock Trading Platform - trading_core Lambda Layer
+  Packages layers/trading-core/python/ (indicators, patterns, utils,
+  safety submodules) as a real Lambda layer. This resource did not
+  exist anywhere in the project until this fix - pattern-scanner and
+  backtest's handler.py files have imported `from trading_core import
+  ...` since Layer 4, but with no AWS::Lambda::LayerVersion resource
+  to actually deliver that package at runtime, and no compute resource
+  for either of those two Lambdas exists in any infra template either
+  (a separate, already-flagged gap - see infra/13-live-mode.yaml's
+  comment). This template at least makes the LAYER itself deployable;
+  attaching it to a real Lambda function still requires that function
+  to have its own AWS::Lambda::Function resource somewhere.
+
+  BUILD STEP (same pattern as infra/12-breeze-layer.yaml):
+    cd layers/trading-core && zip -r ../trading-core-layer.zip python/
+  Then upload trading-core-layer.zip to the LambdaCodeBucket and
+  reference that S3 key below.
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: stock-agent
+  Stage:
+    Type: String
+    Default: dev
+  LambdaCodeBucket:
+    Type: String
+  TradingCoreLayerS3Key:
+    Type: String
+    Default: lambda-layers/trading-core-layer.zip
+
+Resources:
+  TradingCoreLayer:
+    Type: AWS::Lambda::LayerVersion
+    Properties:
+      LayerName: !Sub "${ProjectName}-${Stage}-trading-core"
+      Description: Shared indicators/patterns/utils/safety modules used by pattern-scanner, backtest, and live-mode.
+      Content:
+        S3Bucket: !Ref LambdaCodeBucket
+        S3Key: !Ref TradingCoreLayerS3Key
+      CompatibleRuntimes:
+        - python3.12
+
+Outputs:
+  TradingCoreLayerArn:
+    Value: !Ref TradingCoreLayer
+    Export: { Name: !Sub "${ProjectName}-${Stage}-TradingCoreLayerArn" }

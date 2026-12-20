@@ -1,0 +1,13 @@
+/* PAPER TRADING ONLY. Not financial advice. Trading involves risk of loss. */
+/* frontend/src/index.css - Tailwind directives. Required for the
+   tailwind.config.js / postcss.config.js pipeline to produce any
+   styles at all. Not in the Layer 3 file list but required glue. */
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}

@@ -1,0 +1,2 @@
+# boto3/botocore are provided by the Lambda Python 3.12 runtime, so no
+# external dependencies are required for this function.

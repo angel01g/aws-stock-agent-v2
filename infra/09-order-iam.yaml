@@ -1,0 +1,268 @@
+# =============================================================================
+# PAPER TRADING ONLY. Not financial advice.
+# Trading involves risk of loss.
+# =============================================================================
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Stock Trading Platform - Layer 5: Order Engine IAM
+  Least-privilege role for the Order Engine Lambda, plus the QuotesApiRole
+  update requested in this layer's spec (adding GetItem on
+  StockQuotesTable - SignalsApiRole is explicitly unchanged).
+
+  Renumbered from the requested "08-order-iam.yaml" to 09, since 08 is
+  used by this same layer's infra/08-orders.yaml (tables).
+
+  ⚠️ GAP FLAG: this layer's spec also asked to "update QuotesApiRole (add
+  GetItem on StockQuotesTable)" - but QuotesApiRole does not exist in any
+  template yet. Layer 4 defined the quotes-api/signals-api/backtest
+  Lambda HANDLERS (lambdas/quotes-api/handler.py etc.) and wired their
+  API Gateway methods in 05-api.yaml, but never created IAM roles OR
+  AWS::Lambda::Function resources for them - those Lambda ARNs were only
+  ever passed into 05-api.yaml as parameters, implying a compute/IAM
+  template that was never generated. This is a real gap from Layer 4,
+  not something this file can silently fix - flagging it rather than
+  inventing a QuotesApiRole here with no corresponding Lambda/compute
+  template to attach it to. Needs a decision: either backfill a
+  Layer-4-style compute+IAM file now, or note it for the Layer 9 pass.
+
+  LAYER 7 UPDATE: OrderEngineRole also attaches IciciAdapterPolicy (from
+  infra/11-icici-secrets.yaml) - GetSecretValue ONLY on the ICICI
+  Breeze secret, never PutSecretValue (token refresh is a manual
+  out-of-band process - see README.md). Same deploy-order dependency
+  pattern: 11-icici-secrets.yaml must deploy before this file.
+
+  LAYER 6 UPDATE: OrderEngineRole now also attaches the AlpacaAdapterPolicy
+  managed policy (from infra/10-alpaca-secrets.yaml), granting
+  secretsmanager:GetSecretValue on the two Alpaca secrets only.
+  DEPLOY ORDER NOTE: this means 10-alpaca-secrets.yaml must be deployed
+  BEFORE this file whenever this file is (re)deployed, since
+  Fn::ImportValue requires the exporting stack (10) to already exist -
+  same pattern as the 04-sns-ses.yaml / 02-iam-roles.yaml ordering
+  dependency from Layer 2.
+
+  LAYER 9 FIX: added OrderEngineFunction (the AWS::Lambda::Function
+  resource that did not exist anywhere in the project until now - see
+  infra/15-compute.yaml's header for the full gap history). Placed
+  HERE rather than in 15-compute.yaml specifically because
+  OrderEngineRole already exists in this file with exactly the secret
+  access (Alpaca + ICICI, GetSecretValue only, never PutSecretValue)
+  this function needs - creating a second role in another file would
+  have conflicted with this one on deploy. Also attaches the
+  breeze-connect layer (ONLY to this function, per instruction - no
+  other Lambda in this project imports breeze_connect) and sets
+  ReservedConcurrentExecutions so a traffic spike or a retry storm
+  cannot silently starve other Lambdas of the account's shared
+  concurrency pool - a real concern for the one Lambda in this
+  project that places real-money orders.
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: stock-agent
+  Stage:
+    Type: String
+    Default: dev
+  LambdaCodeBucket:
+    Type: String
+  LambdaCodeKeyPrefix:
+    Type: String
+    Default: lambda-code/
+  OrderEngineReservedConcurrency:
+    Type: Number
+    Default: 5
+    Description: >
+      Reserved concurrent executions for order-engine. Keeps this
+      Lambda's concurrency isolated from the rest of the account so a
+      spike elsewhere can never starve order submission, and caps how
+      many simultaneous order attempts this system can ever make
+      regardless of upstream traffic. 5 is a conservative starting
+      point for a 6-symbol paper/live platform - raise deliberately,
+      not reactively, if real usage needs more.
+
+Resources:
+
+  ##########################################################################
+  # Role: Order Engine Lambda
+  # IAM scoped EXACTLY per spec:
+  #   - PutItem on OrdersTable and AuditLogTable
+  #   - GetItem/Query on OrdersTable + its GSI, SettingsTable,
+  #     PnLHistoryTable, StockQuotesTable (last known price for Paper fills)
+  #   - NO DeleteItem anywhere
+  #   - NO access to AuditLogTable beyond PutItem (no Get/Query/Update either -
+  #     this is intentionally tighter than "no Delete": the order engine
+  #     writes audit entries but never needs to read its own audit trail
+  #     back, so no read permission is granted on that table at all)
+  #   - logs:CreateLogGroup on "*" (AWS does not support resource-level
+  #     scoping for this specific action - see comment below)
+  ##########################################################################
+  OrderEngineRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ProjectName}-${Stage}-order-engine-role"
+      ManagedPolicyArns:
+        - Fn::ImportValue: !Sub "${ProjectName}-${Stage}-AlpacaAdapterPolicyArn"
+        # Layer 7 adds the ICICI equivalent here too, additively.
+        - Fn::ImportValue: !Sub "${ProjectName}-${Stage}-IciciAdapterPolicyArn"
+        # ICICI secret access is GetSecretValue only - see 11-icici-secrets.yaml.
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: CloudWatchLogsAccess
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                Resource: "*"
+                # NOTE: this is the one deliberate "*" resource in this
+                # entire IAM policy set. AWS's CreateLogGroup action does
+                # not support resource-level permissions in IAM - scoping
+                # it to a specific log group ARN is rejected by IAM policy
+                # validation. This is a well-documented AWS limitation,
+                # not a shortcut taken here. CreateLogStream/PutLogEvents
+                # immediately below ARE scoped tightly.
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource:
+                  - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ProjectName}-${Stage}-order-engine*"
+        - PolicyName: OrdersTableReadWrite
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                  - dynamodb:GetItem
+                  - dynamodb:Query
+                Resource:
+                  - Fn::ImportValue: !Sub "${ProjectName}-${Stage}-OrdersTableArn"
+                  - Fn::ImportValue: !Sub "${ProjectName}-${Stage}-OrdersTableGsiArn"
+        - PolicyName: AuditLogWriteOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                  - dynamodb:Scan
+                Resource:
+                  Fn::ImportValue: !Sub "${ProjectName}-${Stage}-AuditLogTableArn"
+                # LAYER 9 FIX: added dynamodb:Scan, used ONLY by the new
+                # GET /orders/audit admin-only route (_handle_get_audit
+                # in handler.py) - this policy name is now slightly
+                # inaccurate ("WriteOnly") but left unrenamed to avoid
+                # an unrelated diff; its actual scope is PutItem+Scan.
+                # Still deliberately NO GetItem/Query/UpdateItem, and
+                # absolutely NO DeleteItem, on AuditLogTable - Scan was
+                # chosen specifically because AuditLogTable has no GSI
+                # and no way to Query "recent entries across all
+                # orders" by any key; a targeted GetItem/Query by
+                # orderId was not sufficient for that route's need.
+        - PolicyName: SettingsTableReadOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:Query
+                Resource:
+                  Fn::ImportValue: !Sub "${ProjectName}-${Stage}-SettingsTableArn"
+        - PolicyName: PnLHistoryReadOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:Query
+                Resource:
+                  Fn::ImportValue: !Sub "${ProjectName}-${Stage}-PnLHistoryTableArn"
+        - PolicyName: StockQuotesReadOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:Query
+                Resource:
+                  Fn::ImportValue: !Sub "${ProjectName}-${Stage}-StockQuotesTableArn"
+
+  ##########################################################################
+  # LAMBDA: order-engine (POST /orders, /orders/history, /orders/audit,
+  # /settings/kill-switch - all via API Gateway, Cognito-gated).
+  # Env vars are table names + secret ARNs only, per instruction - no
+  # other config is passed through the environment. Confirmed against
+  # the real handler.py source: ORDERS_TABLE, AUDIT_LOG_TABLE,
+  # SETTINGS_TABLE are read via os.environ; the Alpaca/ICICI secret
+  # ARNs are read by adapters/alpaca.py and adapters/icici.py the same
+  # way.
+  ##########################################################################
+  OrderEngineFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "${ProjectName}-${Stage}-order-engine"
+      Runtime: python3.12
+      Handler: handler.handler
+      Timeout: 30
+      MemorySize: 256
+      Role: !GetAtt OrderEngineRole.Arn
+      ReservedConcurrentExecutions: !Ref OrderEngineReservedConcurrency
+      Layers:
+        - Fn::ImportValue: !Sub "${ProjectName}-${Stage}-BreezeConnectLayerArn"
+        # ONLY this function gets this layer - no other Lambda in the
+        # project imports breeze_connect. infra/12-breeze-layer.yaml
+        # must deploy before this stack.
+      Code:
+        S3Bucket: !Ref LambdaCodeBucket
+        S3Key: !Sub "${LambdaCodeKeyPrefix}order-engine.zip"
+      Environment:
+        Variables:
+          ORDERS_TABLE:
+            Fn::ImportValue: !Sub "${ProjectName}-${Stage}-OrdersTableName"
+          AUDIT_LOG_TABLE:
+            Fn::ImportValue: !Sub "${ProjectName}-${Stage}-AuditLogTableName"
+          SETTINGS_TABLE:
+            Fn::ImportValue: !Sub "${ProjectName}-${Stage}-SettingsTableName"
+          ALPACA_PAPER_SECRET_ARN:
+            Fn::ImportValue: !Sub "${ProjectName}-${Stage}-AlpacaPaperSecretArn"
+          ALPACA_LIVE_SECRET_ARN:
+            Fn::ImportValue: !Sub "${ProjectName}-${Stage}-AlpacaLiveSecretArn"
+          ICICI_BREEZE_SECRET_ARN:
+            Fn::ImportValue: !Sub "${ProjectName}-${Stage}-IciciBreezeSecretArn"
+
+  OrderEngineLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${OrderEngineFunction}"
+      RetentionInDays: 90
+      # 90 days, matching LiveModeFunction's retention (infra/13-live-mode.yaml) -
+      # order-placement history is exactly the kind of record worth
+      # keeping longer than the 30-day default used elsewhere.
+
+  # NOTE: API Gateway invoke permissions for this function (on /orders,
+  # /orders/history, /orders/audit, /settings/kill-switch) already
+  # exist in infra/05-api.yaml and take OrderEngineFunctionName/Arn as
+  # parameters - not duplicated here. The auto-executor's
+  # lambda:InvokeFunction permission to call this function is likewise
+  # already granted in infra/13-live-mode.yaml's AutoExecutorRole.
+
+Outputs:
+  OrderEngineRoleArn:
+    Value: !GetAtt OrderEngineRole.Arn
+    Export: { Name: !Sub "${ProjectName}-${Stage}-OrderEngineRoleArn" }
+  OrderEngineFunctionArn:
+    Value: !GetAtt OrderEngineFunction.Arn
+    Export: { Name: !Sub "${ProjectName}-${Stage}-OrderEngineFunctionArn" }
+  OrderEngineFunctionName:
+    Value: !Ref OrderEngineFunction
+    Export: { Name: !Sub "${ProjectName}-${Stage}-OrderEngineFunctionName" }
