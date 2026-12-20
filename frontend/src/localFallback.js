@@ -104,7 +104,7 @@ if (typeof window !== "undefined") {
     const batch = new Set([activeChartSym, ...syms]);
     for (const sym of batch) {
       const info = SYMBOL_INFO[sym] || {};
-      if (!isExchangeOpen(info.market || "NYSE")) continue;
+      if (!isExchangeOpen(info.market || "NYSE") && !window.__replaySession) continue;
       const series = getSeries(sym);
       const lastBar = series[series.length - 1];
       const base = info.base || 150;
@@ -121,5 +121,6 @@ if (typeof window !== "undefined") {
     }
   }, 1500);
 }
+
 
 
