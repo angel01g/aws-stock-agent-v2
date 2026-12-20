@@ -22,7 +22,19 @@ export function isExchangeOpen(market) {
 
 function getLastSessionCloseMs(market) {
   const now = new Date();
-  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 10, 0, 0));
+  const closeUtc = {
+    NSE: [10, 0],       // 15:30 IST
+    BSE: [10, 0],       // 15:30 IST
+    TSE: [6, 0],        // 15:00 JST
+    ASX: [6, 0],        // 16:00 AEST
+    LSE: [16, 30],      // 16:30 GMT
+    EURONEXT: [16, 30], // 17:30 CET
+    NYSE: [21, 0],      // 16:00 EST
+    NASDAQ: [21, 0],    // 16:00 EST
+    COMMODITY: [22, 0]  // 17:00 EST Friday close
+  };
+  const [hh, mm] = closeUtc[market] || [21, 0];
+  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), hh, mm, 0));
   while (d.getUTCDay() === 0 || d.getUTCDay() === 6 || d.getTime() > now.getTime()) {
     d.setUTCDate(d.getUTCDate() - 1);
   }
@@ -109,4 +121,5 @@ if (typeof window !== "undefined") {
     }
   }, 1500);
 }
+
 

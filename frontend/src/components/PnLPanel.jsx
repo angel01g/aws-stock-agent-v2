@@ -130,7 +130,7 @@ function PositionRow({ position, allSymbols, onRemove, onQuickSell }) {
 }
 
 export default function PnLPanel({ activeSymbol, onSelectSymbol }) {
-  const [liveFxToInr, setLiveFxToInr] = useState({ INR: 1, USD: 92.40, GBP: 118.00, EUR: 98.58, JPY: 0.571, AUD: 59.66 });
+  const [liveFxToInr, setLiveFxToInr] = useState({ USD: 1, INR: 92.40, GBP: 0.783, EUR: 0.937, JPY: 161.82, AUD: 1.549 });
   const [fxUpdatedAt, setFxUpdatedAt] = useState("Live Market Feed");
   useEffect(() => {
     let mounted = true;
@@ -215,7 +215,7 @@ export default function PnLPanel({ activeSymbol, onSelectSymbol }) {
   const estTotalUSD = livePriceUSD * (parseFloat(qty) || 0);
   const isWishlisted = wishlist.includes(selectedSymbol);
 
-  const toR = (liveFxToInr[convTo] && convTo !== "INR" ? liveFxToInr[convTo] : (convTo === "INR" && liveFxToInr.INR > 1 ? liveFxToInr.INR : CURRENCY_META[convTo]?.rateFromUSD || 1)); const fromR = (liveFxToInr[convFrom] && convFrom !== "INR" ? liveFxToInr[convFrom] : (convFrom === "INR" && liveFxToInr.INR > 1 ? liveFxToInr.INR : CURRENCY_META[convFrom]?.rateFromUSD || 1)); const toR = convTo === "INR" ? (liveFxToInr.INR > 1 ? liveFxToInr.INR : 92.40) : (liveFxToInr[convTo] && liveFxToInr[convTo] !== 1 ? liveFxToInr[convTo] : (CURRENCY_META[convTo]?.rateFromUSD || 1)); const fromR = convFrom === "INR" ? (liveFxToInr.INR > 1 ? liveFxToInr.INR : 92.40) : (liveFxToInr[convFrom] && liveFxToInr[convFrom] !== 1 ? liveFxToInr[convFrom] : (CURRENCY_META[convFrom]?.rateFromUSD || 1)); const liveToRate = toR * fxJitter; const convertedValue = ((parseFloat(convAmt) || 0) / fromR) * liveToRate;
+  const toR = liveFxToInr[convTo] || CURRENCY_META[convTo]?.rateFromUSD || 1; const fromR = liveFxToInr[convFrom] || CURRENCY_META[convFrom]?.rateFromUSD || 1; const liveToRate = toR * fxJitter; const convertedValue = ((parseFloat(convAmt) || 0) / fromR) * liveToRate;
 
   const filteredSymbols = visibleSymbols.filter((s) => {
     const it = allSymbols[s];
@@ -779,6 +779,7 @@ export default function PnLPanel({ activeSymbol, onSelectSymbol }) {
     </div>
   );
 }
+
 
 
 
