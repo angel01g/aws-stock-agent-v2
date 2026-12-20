@@ -23,7 +23,7 @@ import {
 } from "../config";
 
 export function useWebSocket(symbol) {
-  React.useEffect(() => { const h = (e) => { if (!symbol || e.detail.symbol === symbol) setLatestQuote(e.detail); }; window.addEventListener("stockAgent:simTick", h); return () => window.removeEventListener("stockAgent:simTick", h); }, [symbol]);
+  useEffect(() => { const h = (e) => { if (!symbol || e.detail.symbol === symbol) setLatestQuote(e.detail); }; window.addEventListener("stockAgent:simTick", h); return () => window.removeEventListener("stockAgent:simTick", h); }, [symbol]);
   const [latestQuote, setLatestQuote] = useState(null);
   const [isConnected, setIsConnected] = useState(false);
   const [error, setError] = useState(null);
