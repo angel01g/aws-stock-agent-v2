@@ -129,7 +129,7 @@ function PositionRow({ position, allSymbols, onRemove, onQuickSell }) {
   );
 }
 
-export default function PnLPanel() {
+export default function PnLPanel({ activeSymbol, onSelectSymbol }) {
   const [customSymbols, setCustomSymbols] = useState(() => loadJson(CUSTOM_KEY, {}));
   const [hiddenSymbols, setHiddenSymbols] = useState(() => loadJson(HIDDEN_KEY, []));
   const allSymbols = { ...SYMBOL_INFO, ...customSymbols };
@@ -161,7 +161,7 @@ export default function PnLPanel() {
   const [accError, setAccError] = useState("");
 
   const [side, setSide] = useState("BUY");
-  const [selectedSymbol, setSelectedSymbol] = useState(visibleSymbols[0] || "AAPL");
+  const [selectedSymbol, setSelectedSymbol] = useState(activeSymbol || visibleSymbols[0] || "AAPL"); useEffect(() => { if (activeSymbol && activeSymbol !== selectedSymbol) setSelectedSymbol(activeSymbol); }, [activeSymbol]);
   const [qty, setQty] = useState("1");
   const [orderBanner, setOrderBanner] = useState("");
   const [patterns, setPatterns] = useState([]);
@@ -237,7 +237,7 @@ export default function PnLPanel() {
     return () => { active = false; clearInterval(id); };
   }, []);
 
-  function selectStock(sym) {
+  function selectStock(sym) { if (onSelectSymbol) onSelectSymbol(sym);
     setSelectedSymbol(sym);
     window.dispatchEvent(new CustomEvent("stockAgent:selectSymbol", { detail: sym }));
   }
@@ -758,4 +758,5 @@ export default function PnLPanel() {
     </div>
   );
 }
+
 

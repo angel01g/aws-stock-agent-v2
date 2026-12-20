@@ -116,7 +116,7 @@ function AppContent() {
             </div>
 
             <div className="lg:col-span-3 flex flex-col gap-3">
-              <PnLPanel />
+              <PnLPanel activeSymbol={activeSymbol} onSelectSymbol={setActiveSymbol} />
               <OrderTicket />
               <SignalHistory symbol={activeSymbol} />
               <OrderHistory />
